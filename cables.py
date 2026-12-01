@@ -17,6 +17,8 @@ import numpy as np
 import pandas as pd
 from scipy.spatial import cKDTree
 
+import track_events
+
 REF = Path(__file__).resolve().parent / "reference_data"
 CABLES_FILE = REF / "submarine_cables.geojson"
 LANDINGS_FILE = REF / "cable_landings.csv"
@@ -189,8 +191,9 @@ def watch(track: pd.DataFrame, avoid: np.ndarray, cable_ship: bool = False) -> l
                     "kind": "stopped" if np.median(sog[r]) < STOPPED_KN else "slow", "cables": _cables_of(near, r),
                     "center": [round(float(np.mean(lat[r])), 4), round(float(np.mean(lon[r])), 4)],
                     "cable_ship": bool(cable_ship)})
+    si = track_events.stand_in(tr)
     for i in np.nonzero(np.diff(t) > DARK_H)[0] if len(t) > 1 else []:
-        if not (on[i] or on[i + 1]):
+        if not (on[i] or on[i + 1]) or si[i] or si[i + 1]:     # next to a stand-in: a hole in our data
             continue
         j = i if on[i] else i + 1
         out.append({"t0": tr["time"].iloc[i], "t1": tr["time"].iloc[i + 1], "hours": round(float(t[i + 1] - t[i]), 1),

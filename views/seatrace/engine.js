@@ -149,13 +149,19 @@ var ENGINE = (function () {
         e.confScore = L.score; e.confSource = 'survey_pattern_detector.py score';
       } else {
         var S = r.S; S.excursions = []; e.S = S;
+        // fromEvents: built from one GFW event position repeated hourly (GFW's track service paused): radius and
+        // drift say nothing, and the GFW event is the evidence itself, not an independent confirmation
+        var EVP = 'one GFW event position (no hourly track while GFW\'s track service is paused)';
         e.conf = [
           comp('dwell', 'Extended dwell', (S.onHours - 24) / (7 * 24), 0.3, fmtDur(S.onHours) + ' on station'),
-          comp('radius', 'Tight radius', 1 - (S.r95 - 1.0) / 2.5, 0.25, (S.r95 * 1000).toFixed(0) + ' m (95%), ' + S.cells + ' grid cells'),
+          S.fromEvents ? comp('radius', 'Tight radius', 0.5, 0.25, EVP)
+            : comp('radius', 'Tight radius', 1 - (S.r95 - 1.0) / 2.5, 0.25, (S.r95 * 1000).toFixed(0) + ' m (95%), ' + S.cells + ' grid cells'),
           comp('speed', 'Near-zero speed', 1 - (S.medSog - 0.2) / 1, 0.25, 'median ' + S.medSog.toFixed(1) + ' kn'),
-          comp('disp', 'Low net displacement', 1 - S.net / 3, 0.1, (S.net * 1000).toFixed(0) + ' m start-to-end'),
+          S.fromEvents ? comp('disp', 'Low net displacement', 0.5, 0.1, EVP)
+            : comp('disp', 'Low net displacement', 1 - S.net / 3, 0.1, (S.net * 1000).toFixed(0) + ' m start-to-end'),
           comp('cls', 'Vessel class fits station work', CLASS[v.cls].station, 0.1, CLASS[v.cls].label),
-          comp('gfw', 'Independent GFW loitering event', r.gfwMatch ? (r.gfwMatch.overlap >= 0.5 ? 1 : 0.7) : 0.2, 0.15, r.gfwMatch ? 'GFW loitering ' + fmtDur(r.gfwMatch.hours) + ', ' + Math.round(r.gfwMatch.overlap * 100) + '% overlap, ' + f1(r.gfwMatch.km) + ' km away' : 'No matching GFW loitering event')
+          S.fromEvents ? comp('gfw', 'Independent GFW loitering event', 0.5, 0.15, 'the station is the GFW loitering event itself')
+            : comp('gfw', 'Independent GFW loitering event', r.gfwMatch ? (r.gfwMatch.overlap >= 0.5 ? 1 : 0.7) : 0.2, 0.15, r.gfwMatch ? 'GFW loitering ' + fmtDur(r.gfwMatch.hours) + ', ' + Math.round(r.gfwMatch.overlap * 100) + '% overlap, ' + f1(r.gfwMatch.km) + ' km away' : 'No matching GFW loitering event')
         ];
         e.gfw = r.gfwMatch ? { overlap: r.gfwMatch.overlap, km: r.gfwMatch.km, hours: r.gfwMatch.hours, distKm: r.gfwMatch.distKm, kn: r.gfwMatch.kn, t0: tm(r.gfwMatch.t0), t1: tm(r.gfwMatch.t1) } : null;
         e.confScore = scoreOf(e.conf); e.confSource = 'SeaTrace stationkeeping model';
@@ -248,8 +254,9 @@ var ENGINE = (function () {
   function explain(e, v, byId) {
     var parts = [];
     if (e.L) { var L = e.L; parts.push(L.n + ' parallel survey passes', f1(L.spacing) + ' km spacing (CV ' + L.spacingCV.toFixed(2) + ')', 'reversals within ' + Math.max(1, Math.round(L.dev)) + '° of 180°', Math.round(L.overlap * 100) + '% line overlap', f1(L.speed) + ' kn survey speed', Math.round(L.offshore) + ' km offshore'); }
-    if (e.S) { var S = e.S; parts.push(fmtDur(S.onHours) + ' within ' + (S.r95 * 1000).toFixed(0) + ' m (95%)', 'median ' + S.medSog.toFixed(1) + ' kn', Math.round(S.portKm) + ' km from the nearest port'); }
-    if (e.S && e.gfw) parts.push('confirmed by a GFW loitering event (' + fmtDur(e.gfw.hours) + ')');
+    if (e.S && e.S.fromEvents) parts.push(fmtDur(e.S.onHours) + ' at a GFW loitering / port-visit position (no hourly track while GFW\'s track service is paused)', 'median ' + e.S.medSog.toFixed(1) + ' kn', Math.round(e.S.portKm) + ' km from the nearest port');
+    else if (e.S) { var S = e.S; parts.push(fmtDur(S.onHours) + ' within ' + (S.r95 * 1000).toFixed(0) + ' m (95%)', 'median ' + S.medSog.toFixed(1) + ' kn', Math.round(S.portKm) + ' km from the nearest port'); }
+    if (e.S && e.gfw && !e.S.fromEvents) parts.push('confirmed by a GFW loitering event (' + fmtDur(e.gfw.hours) + ')');
     if (e.zone) parts.push('inside ISA ' + ZONE_TYPES[e.zone.type].short + ' contract area of ' + e.zone.contractor);
     else if (e.mntKm < 300) parts.push(Math.round(e.mntKm) + ' km from Minamitorishima (rare-earth mud)');
     if (e.cable) parts.push('on the ' + e.cable.name + ' cable (' + f1(e.cable.km) + ' km)');

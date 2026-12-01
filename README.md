@@ -307,14 +307,37 @@ only sees ships within roughly 40-70 km of a coast (ships far offshore stay
 silent until GFW is back), in beta with no uptime promise.
 
 The **aisstream positions** workflow (`.github/workflows/ais_live.yml`) listens
-for 20 minutes every 2 hours, for the library's ships only, and adds one position
-per ship per hour to `ais_buffer/` (outside `library/`, so the website keeps its
-prebuilt data in between). Once a day (03:47 UTC) it merges the buffer into each
+almost without a break: each session records 5 h 40 min (GitHub's job limit is
+6 h) for the library's ships only, and saves one position per ship per hour as its
+own file in `ais_buffer/` (outside `library/`, so the website keeps its prebuilt
+data in between). A run is scheduled every hour but only one records at a time and
+only the newest waiting run is kept, so a new session starts as soon as one ends,
+even when GitHub skips scheduled runs; the replaced runs show as "cancelled" in
+the Actions tab. Once a day (03:47 UTC) it merges the buffer into each
 ship's `gfw_<MMSI>.csv` **after its newest GFW position**, marked `Source =
 aisstream`, rebuilds the console data and commits. When GFW data for those hours
 arrives, it replaces the aisstream positions (`ais_live.prefer_gfw`). Ships with
 hand-made track files are left alone. The console's notice says when near-shore
 positions are filling in.
+
+### GFW events as stand-in positions
+
+GFW paused per-ship track requests on 3 Nov 2026 ("temporarily", no end date; it
+affects every API version). Its **events** service still works and covers ships far
+offshore, so while tracks are paused each loitering and port-visit event becomes
+hourly positions at the event's location (start, every whole hour, end), marked
+`Source = gfw_event`, after the ship's newest GFW position
+(`ais_live.fill_from_events`). An aisstream position wins its hour (it is the
+ship's real position), and real GFW tracks replace both when they return. The daily
+merge refreshes the last two months of events first (`gfw_fetch.py --enrich
+--months 2`, needs `GFW_TOKEN`); the weekly update does it too.
+
+These positions only show where a ship stopped, not where it went in between, so:
+gaps next to a stand-in position (aisstream or event) are not counted as the ship
+going dark (AIS gaps, cable-watch "dark" episodes); and a station made of one
+repeated event position is scored with radius, drift and "independent GFW
+loitering" held at a neutral 0.5 (it is the GFW event itself), and is left out of
+the stations-vs-GFW comparison (Validation).
 
 Setup, once: sign up at aisstream.io (free, GitHub login), copy the API key, and
 add it as a repository secret named `AISSTREAM_API_KEY`:

@@ -463,6 +463,8 @@ def enrich(tok: str, start: dt.date, end: dt.date) -> None:
                                          ignore_index=True), key=["event_id"])
     print(f"Wrote {INFO_FILE.name} ({len(infos)} ships) and {EVENTS_FILE.name} "
           f"({sum(len(e) for e in events)} events).")
+    n = ais_live.fill_from_events(LIBRARY, EVENTS_FILE)   # stand-in positions while GFW's track service is paused
+    print(f"GFW event positions in tracks: {n['positions']} for {n['ships']} ships.")
 
 
 def main():

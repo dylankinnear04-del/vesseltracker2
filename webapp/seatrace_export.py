@@ -404,7 +404,8 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
                        "S": {"center": [round(lat, 4), round(lon, 4)], "r95": _r(s["r95_km"]), "r50": extra["r50"],
                              "medSog": _r(s["median_kn"], 2), "onHours": _r(s["hours"], 1), "totalHours": extra["totalHours"],
                              "onFrac": extra["onFrac"], "net": _r(s["net_km"]), "cells": extra["cells"],
-                             "portKm": _r(s["port_km"], 1), "cloud": extra["cloud"]},
+                             "portKm": _r(s["port_km"], 1), "cloud": extra["cloud"],
+                             "fromEvents": bool(s.get("from_events", False))},
                        "gfwMatch": ({"overlap": gm["overlap"], "km": gm["km"], "hours": gm["hours"], "distKm": gm["km"],
                                      "kn": None, "t0": ev["t0"], "t1": ev["t1"]} if isinstance(gm, dict) else None)})
         events.append(ev)
@@ -435,12 +436,20 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
 
 def gfw_validation(intel_r: dict, gev: pd.DataFrame, events: list, t0, newest) -> dict:
     """Stations against GFW's independent loitering events (SeaTrace's gfwVal)."""
-    st = [e for e in events if e["model"] == "STATIONKEEPING_OPERATION"]
+    # stations built from GFW event positions (ais_live.py stand-ins) are the GFW events themselves: they and the
+    # events they came from are left out, so the comparison stays between independent sources
+    st = [e for e in events if e["model"] == "STATIONKEEPING_OPERATION" and not e["S"].get("fromEvents")]
+    det = intel_r["stations"]
+    own = det[det["from_events"].astype(bool)] if len(det) and "from_events" in det else det.iloc[0:0]
+    det = det.drop(own.index) if len(own) else det
     lo = gev[(gev["kind"] == "loitering")] if len(gev) else gev
     if len(lo):
         lo = lo[(lo["start"] >= t0) & (lo["end"] <= newest)]
+    if len(lo) and len(own):
+        lo = lo[[not any(min(s["end"], e["end"]) > max(s["start"], e["start"]) and
+                         track_events.haversine_km(s["lat"], s["lon"], e["lat"], e["lon"]) <= 10
+                         for _, s in own.iterrows()) for _, e in lo.iterrows()]]
     long_ = lo[(lo["hours"] >= 24) & (pd.to_numeric(lo.get("km"), errors="coerce").fillna(0) <= 10)] if len(lo) else lo
-    det = intel_r["stations"]
     missed = []
     for _, e in long_.iterrows() if len(long_) else []:
         mine = det[det.get("vessel", pd.Series(dtype=str)).notna()] if len(det) else det

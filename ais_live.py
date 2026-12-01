@@ -6,11 +6,17 @@ aisstream.io is a free live feed from shore-based AIS receivers (beta, no SLA, n
 within roughly 40-70 km of a receiver, so ships far offshore stay silent until GFW is back. Needs a free key
 (sign up at https://aisstream.io) in the AISSTREAM_API_KEY environment variable / repository secret.
 
-    python ais_live.py --seconds 1200     # listen 20 min for the library's ships; add to ais_buffer/
-    python ais_live.py --merge            # daily: move the buffer into library/tracks after GFW's last date
+    python ais_live.py --seconds 20400    # listen 5 h 40 min for the library's ships; a new file in ais_buffer/
+    python ais_live.py --merge            # daily: move the buffer into library/tracks after GFW's last date,
+                                          # and add GFW event positions (fill_from_events)
 
 Rules: positions go into the ship's gfw_<MMSI>.csv track with Source "aisstream", one per ship per hour, and
 only after the newest GFW position; when GFW data for those hours arrives, it replaces them (prefer_gfw).
+
+GFW events: while GFW's per-ship track service is paused, its loitering and port-visit events (from the events
+service, which still works, and covers ships far offshore) become hourly stand-in positions at the event's
+location, Source "gfw_event". They too only go after the newest GFW position and give way to GFW tracks.
+Stand-in positions are not continuous coverage, so gaps next to them are not counted as the ship going dark.
 """
 from __future__ import annotations
 
@@ -29,10 +35,15 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = HERE / "library"
-BUFFER = HERE / "ais_buffer" / "positions.csv.gz"
-STATUS_FILE = LIBRARY / "ais_status.json"
+BUFFER_DIR = HERE / "ais_buffer"   # one file per recording session, so a long session never collides with the merge
+STATUS_FILE = LIBRARY / "ais_status.json"      # written by the daily merge
+RECORDER_FILE = LIBRARY / "ais_recorder.json"  # written by the recording sessions (their own file: no git conflicts)
+EVENTS_FILE = LIBRARY / "gfw_events.csv"
 URL = "wss://stream.aisstream.io/v0/stream"
 SOURCE = "aisstream"
+EVENT_SOURCE = "gfw_event"
+STAND_IN = {SOURCE, EVENT_SOURCE}   # positions that stand in for GFW tracks until GFW covers those hours
+EVENT_KINDS = {"loitering": "loitering", "port_visit": "port visit"}
 MAX_SHIPS = 200                     # aisstream's limit per subscription
 POSITION_TYPES = ["PositionReport", "StandardClassBPositionReport", "ExtendedClassBPositionReport",
                   "LongRangeAisBroadcastMessage"]
@@ -101,7 +112,8 @@ async def record(key: str, mmsis: list, seconds: float, connect=None, rows: list
     closes every connection at once with no data."""
     if connect is None:
         import websockets
-        connect = lambda url: websockets.connect(url, compression="deflate", max_size=2 ** 22)  # noqa: E731
+        connect = lambda url: websockets.connect(url, compression="deflate", max_size=2 ** 22,  # noqa: E731
+                                                 open_timeout=30)
     wanted, rows = {str(m) for m in mmsis}, (rows if rows is not None else [])
     deadline, wait, quick = time.monotonic() + seconds, 1.0, 0
     while time.monotonic() < deadline:
@@ -151,12 +163,26 @@ async def _until(ws, deadline: float):
 
 # ---------- buffer (ais_buffer/, outside the library so recording does not invalidate the site's data) ----------
 
-def read_buffer(path: Path = BUFFER) -> pd.DataFrame:
-    if not path.exists():
+def buffer_files(path: Path = BUFFER_DIR) -> list:
+    """The buffer's files: a folder of session files, or one file."""
+    if path.is_dir():
+        return sorted(path.glob("*.csv.gz"))
+    return [path] if path.exists() else []
+
+
+def read_buffer(path: Path = BUFFER_DIR) -> pd.DataFrame:
+    files = buffer_files(path)
+    if not files:
         return pd.DataFrame(columns=BUFFER_COLUMNS)
-    df = pd.read_csv(path, dtype={"mmsi": str})
+    df = pd.concat([pd.read_csv(f, dtype={"mmsi": str}) for f in files], ignore_index=True)
     df["time"] = pd.to_datetime(df["time"], utc=True)
     return df
+
+
+def session_file(folder: Path | None = None, now: dt.datetime | None = None) -> Path:
+    """This recording session's own buffer file."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    return (folder or BUFFER_DIR) / f"positions_{now:%Y%m%dT%H%M%S}.csv.gz"
 
 
 def append_buffer(path: Path, rows: list) -> int:
@@ -171,17 +197,26 @@ def append_buffer(path: Path, rows: list) -> int:
 
 # ---------- daily merge into the library ------------------------------------------------------------------------
 
+def newest_gfw(track: pd.DataFrame):
+    """Time of the newest real GFW position (not a stand-in), or None."""
+    if not len(track) or "Timestamp" not in track:
+        return None
+    src = track["Source"].fillna("").astype(str) if "Source" in track else pd.Series("", index=track.index)
+    times = pd.to_datetime(track.loc[~src.isin(STAND_IN), "Timestamp"], errors="coerce")
+    return times.max() if times.notna().any() else None
+
+
 def prefer_gfw(track: pd.DataFrame) -> pd.DataFrame:
-    """Drop aisstream positions at or before the newest GFW position: GFW wins where it has data."""
+    """Drop stand-in positions (aisstream, GFW events) at or before the newest GFW position: GFW wins where it
+    has data."""
     if "Source" not in track or not len(track):
         return track
-    src = track["Source"].fillna("").astype(str)
-    gfw_times = pd.to_datetime(track.loc[src != SOURCE, "Timestamp"], errors="coerce")
-    if not gfw_times.notna().any():
+    newest = newest_gfw(track)
+    if newest is None:
         return track
-    newest = gfw_times.max()
-    ais_times = pd.to_datetime(track["Timestamp"], errors="coerce")
-    return track[~((src == SOURCE) & (ais_times <= newest))].reset_index(drop=True)
+    src = track["Source"].fillna("").astype(str)
+    times = pd.to_datetime(track["Timestamp"], errors="coerce")
+    return track[~(src.isin(STAND_IN) & (times <= newest))].reset_index(drop=True)
 
 
 def followed_mmsis(library: Path = LIBRARY) -> list:
@@ -189,10 +224,13 @@ def followed_mmsis(library: Path = LIBRARY) -> list:
     return sorted({m for m in cat.get("mmsi", []) if re.fullmatch(r"\d{9}", m)})
 
 
-def merge_into_library(buffer: Path = BUFFER, library: Path = LIBRARY) -> dict:
-    """Move buffered positions into each ship's gfw_<MMSI>.csv after its newest GFW position, then clear the buffer.
+def merge_into_library(buffer: Path = BUFFER_DIR, library: Path = LIBRARY) -> dict:
+    """Move buffered positions into each ship's gfw_<MMSI>.csv after its newest GFW position, then clear the buffer
+    (the files read; a session that lands meanwhile waits for the next merge).
     Ships whose track is a hand-made file (not gfw_*) are left alone."""
+    files = buffer_files(buffer)
     buf = read_buffer(buffer)
+    buf = hourly(buf.to_dict("records")) if len(buf) else buf    # sessions can overlap by an hour
     cat_path = library / "vessels.csv"
     cat = pd.read_csv(cat_path, dtype=str).fillna("")
     ships = positions = 0
@@ -224,30 +262,112 @@ def merge_into_library(buffer: Path = BUFFER, library: Path = LIBRARY) -> dict:
             cat.loc[i, "track_file"] = fname
         ships, positions = ships + 1, positions + added
     cat.to_csv(cat_path, index=False)
-    if buffer.exists():
-        buffer.unlink()
+    for f in files:
+        f.unlink()
     return {"ships": ships, "positions": positions}
 
 
-def write_status(**fields) -> None:
+def event_positions(ev: pd.DataFrame, after, mmsi: str) -> pd.DataFrame:
+    """Hourly stand-in positions for GFW loitering and port-visit events (at the event's location, the start, every
+    whole hour and the end), only after `after` (the newest GFW position; None: all)."""
+    out = []
+    for _, e in ev.iterrows():
+        t0 = pd.to_datetime(e["start"], errors="coerce", utc=True)
+        t1 = pd.to_datetime(e["end"], errors="coerce", utc=True)
+        lat, lon = pd.to_numeric(e.get("lat"), errors="coerce"), pd.to_numeric(e.get("lon"), errors="coerce")
+        if pd.isna(t0) or pd.isna(t1) or pd.isna(lat) or pd.isna(lon) or t1 < t0:
+            continue
+        t0, t1 = t0.tz_localize(None), t1.tz_localize(None)
+        times = pd.DatetimeIndex([t0]).append(pd.date_range(t0.ceil("h"), t1.floor("h"), freq="h")).append(
+            pd.DatetimeIndex([t1])).floor("s").unique()
+        if after is not None:
+            times = times[times > after]
+        kn = pd.to_numeric(e.get("kn"), errors="coerce") if e["kind"] == "loitering" else 0.0
+        for t in times:
+            out.append({"Timestamp": t.strftime("%Y-%m-%d %H:%M:%S"), "Latitude": f"{lat:.5f}",
+                        "Longitude": f"{lon:.5f}", "Speed": "" if pd.isna(kn) else f"{kn:.1f}", "MMSI": mmsi,
+                        "Source": EVENT_SOURCE})
+    return pd.DataFrame(out, columns=["Timestamp", "Latitude", "Longitude", "Speed", "MMSI", "Source"])
+
+
+def fill_from_events(library: Path = LIBRARY, events_file: Path | None = None) -> dict:
+    """Rebuild each ship's GFW-event stand-in positions (after its newest GFW position) from gfw_events.csv.
+    An hour that already has an aisstream position keeps that one (it is the ship's real position).
+    Ships whose track is a hand-made file (not gfw_*) are left alone."""
+    events_file = events_file or library / EVENTS_FILE.name
+    if not events_file.exists():
+        return {"ships": 0, "positions": 0}
+    ev = pd.read_csv(events_file, dtype=str).fillna("")
+    ev = ev[ev["kind"].isin(EVENT_KINDS)]
+    cat_path = library / "vessels.csv"
+    cat = pd.read_csv(cat_path, dtype=str).fillna("")
+    ships = positions = 0
+    for mmsi, g in ev.groupby("mmsi"):
+        hit = cat.index[cat["mmsi"] == mmsi]
+        if not len(hit):
+            continue
+        i = hit[0]
+        tf = cat.loc[i, "track_file"]
+        if tf and not tf.startswith("gfw_"):
+            continue
+        fname = tf or f"gfw_{mmsi}.csv"
+        path = library / "tracks" / fname
+        old = pd.read_csv(path, dtype=str) if path.exists() else pd.DataFrame(columns=["Timestamp"])
+        if "Source" not in old:
+            old["Source"] = ""
+        old["Source"] = old["Source"].fillna("")
+        kept = old[old["Source"] != EVENT_SOURCE]
+        new = event_positions(g, newest_gfw(kept), mmsi)
+        for col in kept.columns.difference(new.columns):        # identity (ShipName, Flag, IMO...) from the track
+            vals = kept[col].dropna().astype(str)
+            vals = vals[vals.str.strip() != ""]
+            new[col] = vals.iloc[-1] if len(vals) else ""
+        ais_hours = set(pd.to_datetime(kept.loc[kept["Source"] == SOURCE, "Timestamp"], errors="coerce").dt.floor("h"))
+        new = new[~pd.to_datetime(new["Timestamp"]).dt.floor("h").isin(ais_hours)]
+        both = (pd.concat([kept, new], ignore_index=True).drop_duplicates("Timestamp", keep="first")
+                .sort_values("Timestamp").reset_index(drop=True))
+        n_new = int((both["Source"] == EVENT_SOURCE).sum())
+        positions, ships = positions + n_new, ships + bool(n_new)
+        text = both.to_csv(index=False)
+        if not len(both) or (path.exists() and path.read_text() == text):
+            continue                                   # unchanged: leave the file (and its date) alone
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+        if not tf:
+            cat.loc[i, "track_file"] = fname
+    cat.to_csv(cat_path, index=False)
+    return {"ships": ships, "positions": positions}
+
+
+def write_status(file: Path | None = None, **fields) -> None:
+    file = file or STATUS_FILE
     try:
-        status = json.loads(STATUS_FILE.read_text())
+        status = json.loads(file.read_text())
     except (FileNotFoundError, ValueError):
         status = {}
     status.update(fields)
-    STATUS_FILE.write_text(json.dumps(status, indent=1) + "\n")
+    file.write_text(json.dumps(status, indent=1) + "\n")
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seconds", type=float, default=1200, help="how long to listen (default 20 min)")
+    ap.add_argument("--events", action="store_true", help="only rebuild the GFW event stand-in positions")
     ap.add_argument("--merge", action="store_true", help="merge the buffer into library/tracks instead of listening")
     args = ap.parse_args(argv)
     today = dt.date.today().isoformat()
+    if args.events:
+        e = fill_from_events()
+        write_status(event_positions=e["positions"], event_ships=e["ships"])
+        print(f"GFW event positions: {e['positions']} for {e['ships']} ships.")
+        return 0
     if args.merge:
         n = merge_into_library()
-        write_status(last_merge=today, merged_positions=n["positions"], merged_ships=n["ships"])
-        print(f"Merged {n['positions']} aisstream positions for {n['ships']} ships into the library.")
+        e = fill_from_events()
+        write_status(last_merge=today, merged_positions=n["positions"], merged_ships=n["ships"],
+                     event_positions=e["positions"], event_ships=e["ships"])
+        print(f"Merged {n['positions']} aisstream positions for {n['ships']} ships into the library; "
+              f"GFW event positions: {e['positions']} for {e['ships']} ships.")
         return 0
     key = os.environ.get("AISSTREAM_API_KEY", "").strip()
     if not key:
@@ -261,10 +381,11 @@ def main(argv=None) -> int:
         asyncio.run(record(key, mmsis, args.seconds, rows=rows))
     except RuntimeError as exc:                   # bad key etc.: the person has to act
         error = str(exc)
-    size = append_buffer(BUFFER, rows)            # keep what arrived, even after an error
+    size = append_buffer(session_file(), rows) if rows else 0      # keep what arrived, even after an error
     seen = sorted({r["mmsi"] for r in rows})
-    write_status(ok=error is None, error=error, last_attempt=today, last_positions=len(rows), last_ships=len(seen))
-    print(f"{len(rows)} positions from {len(seen)} ships; buffer now {size} ship-hours.")
+    write_status(RECORDER_FILE, ok=error is None, error=error, last_attempt=today, last_positions=len(rows),
+                 last_ships=len(seen))
+    print(f"{len(rows)} positions from {len(seen)} ships; this session's file has {size} ship-hours.")
     if error:
         print(f"::error::{error}")
         return 1

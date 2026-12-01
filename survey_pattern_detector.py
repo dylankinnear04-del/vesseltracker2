@@ -312,6 +312,10 @@ def standardize(raw: pd.DataFrame, source_name: str):
     out["time_raw"] = raw[time_col].astype(str) if time_col else ""
     out["source_file"] = source_name
     out["row_in_file"] = np.arange(len(raw))
+    # where each position came from (library tracks: "" for GFW, "aisstream" / "gfw_event" for stand-ins)
+    feed_col = lookup.get("source")
+    out["feed"] = (raw[feed_col].fillna("").astype(str).str.strip().str.lower().replace({"nan": "", "none": ""})
+                   if feed_col else "")
 
     notes = []
     if time_col and times is None:

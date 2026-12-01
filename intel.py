@@ -242,7 +242,32 @@ def survey_confidence(blocks: pd.DataFrame) -> tuple[float, list]:
     return round(clamp(g("score", 0.5)), 3), parts
 
 
+def from_events(stations: pd.DataFrame, track: pd.DataFrame) -> list:
+    """For each station: are most of its fixes GFW-event stand-ins (ais_live.py), i.e. one reported position
+    repeated, not an hourly track?"""
+    if "feed" not in track:
+        return [False] * len(stations)
+    ev = track["feed"].fillna("").astype(str).eq("gfw_event")
+    out = []
+    for _, s in stations.iterrows():
+        inside = (track["time"] >= s["start"]) & (track["time"] <= s["end"])
+        out.append(bool(inside.any() and ev[inside].mean() >= 0.5))
+    return out
+
+
 def station_confidence(st: pd.Series, cls: str, gfw: dict | None) -> tuple[float, list]:
+    if bool(st.get("from_events", False)):
+        # one position from a GFW loitering / port-visit event, repeated hourly: the radius and drift say
+        # nothing, and the GFW event is the evidence itself, not a confirmation of it
+        one = "one GFW event position (no hourly track while GFW's track service is paused)"
+        parts = [("Extended dwell", clamp((st["hours"] - 24) / (7 * 24)), _fmt_h(st["hours"]) + " on station", 0.3),
+                 ("Tight radius", 0.5, one, 0.25),
+                 ("Near-zero speed", clamp(1 - (st["median_kn"] - 0.2) / 1), f"median {st['median_kn']:.1f} kn", 0.25),
+                 ("Low net drift", 0.5, one, 0.1),
+                 ("Ship type fits station work", CLASS_STATION_FIT.get(cls, 0.3), geo_lookup.CLASSES.get(cls, cls), 0.1),
+                 ("Confirmed by GFW loitering", 0.5, "the station is the GFW loitering event itself", 0.15)]
+        score = _weighted([(v, w) for _, v, _, w in parts])
+        return round(score, 3), [(lab, round(v, 3), d) for lab, v, d, _ in parts]
     parts = [("Extended dwell", clamp((st["hours"] - 24) / (7 * 24)), _fmt_h(st["hours"]) + " on station", 0.3),
              ("Tight radius", clamp(1 - (st["r95_km"] - 1.0) / 2.5), f"95% within {st['r95_km'] * 1000:,.0f} m", 0.25),
              ("Near-zero speed", clamp(1 - (st["median_kn"] - 0.2) / 1), f"median {st['median_kn']:.1f} kn", 0.25),
@@ -304,6 +329,7 @@ def build(prepared: dict, tracks: dict, ports: pd.DataFrame, gfw_info, gfw_event
         if len(s):
             ev = gfw_events[gfw_events["mmsi"].astype(str) == mmsi] if len(gfw_events) and "mmsi" in gfw_events else pd.DataFrame()
             s["gfw"] = stationkeeping.match_loitering(s, ev)
+            s["from_events"] = from_events(s, tr)
             s["active"] = s["end"] >= tr["time"].max() - 12 * H
         for frame, bucket in ((c, calls_all), (v, voy_all), (g, gaps_all), (s, st_all)):
             if len(frame):

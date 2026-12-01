@@ -489,7 +489,7 @@ def tracks_from_groups(groups: tuple) -> dict:
             if std.empty:
                 continue
             for vessel, tr in std.groupby(std["vessel"].astype(str)):
-                out[(str(dataset), vessel)] = tr[["time", "lat", "lon", "speed_kn"]].reset_index(drop=True)
+                out[(str(dataset), vessel)] = tr[["time", "lat", "lon", "speed_kn", "feed"]].reset_index(drop=True)
     return out
 
 

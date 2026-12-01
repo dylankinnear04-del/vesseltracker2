@@ -132,3 +132,11 @@ def test_notice_without_aisstream_data_is_unchanged(tmp_path):
     f.write_text(json.dumps({"mining": {"ok": False, "down_since": "2026-11-03"}}))
     msg = console.track_notice(D(2026, 10, 23), f, TODAY, ais_file=tmp_path / "none.json")
     assert "aisstream" not in msg and "tracks resume when GFW is back" in msg
+
+
+def test_notice_mentions_gfw_events_filling_in(tmp_path):
+    f, a = tmp_path / "s.json", tmp_path / "ais.json"
+    f.write_text(json.dumps({"mining": {"ok": False, "down_since": "2026-11-03"}}))
+    a.write_text(json.dumps({"last_merge": "2026-12-02", "merged_positions": 12, "event_positions": 900}))
+    msg = console.track_notice(D(2026, 11, 30), f, TODAY, ais_file=a)
+    assert "loitering and port-visit events" in msg and "aisstream.io" in msg and "30 Nov 2026" in msg

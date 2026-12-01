@@ -33,7 +33,13 @@ def track_notice(newest: datetime.date | None, status_file: Path = GFW_STATUS,
             ais = json.loads(ais_file.read_text())
         except (FileNotFoundError, ValueError):
             ais = {}
-        if ais.get("last_merge") and ais.get("merged_positions"):
+        shore, events = bool(ais.get("merged_positions")), bool(ais.get("event_positions"))
+        if ais.get("last_merge") and events:
+            return (f"Global Fishing Watch's track service has been unavailable since {since:%-d %b}: meanwhile "
+                    f"positions come from GFW's loitering and port-visit events (offshore too, but only where a "
+                    f"ship stopped)" + (" and near-shore AIS from aisstream.io" if shore else "") +
+                    f" (ship data to {when}). Hourly tracks resume when GFW is back")
+        if ais.get("last_merge") and shore:
             return (f"Global Fishing Watch's track service has been unavailable since {since:%-d %b}: meanwhile "
                     f"near-shore positions come from aisstream.io (ship data to {when}). Ships far offshore are "
                     f"not seen until GFW is back")

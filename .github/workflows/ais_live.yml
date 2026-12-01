@@ -1,10 +1,14 @@
 # Near-shore ship positions from aisstream.io (free, live, shore receivers only), to keep the library
 # updating while Global Fishing Watch's track service is down or lagging.
 #
-# Every 2 hours: listen 20 minutes for the library's ships and add their positions to ais_buffer/
-#   (outside library/, so the website keeps using its prebuilt data in between).
-# Once a day (03:47 UTC): merge the buffer into library/tracks after each ship's newest GFW position,
-#   rebuild the console data (prebuilt/) and commit. When GFW data for those hours arrives, it replaces them.
+# Recording, almost without a break: each session listens 5 h 40 min (GitHub stops a job at 6 h) and saves its
+#   positions as its own file in ais_buffer/ (outside library/, so the website keeps using its prebuilt data in
+#   between). A run is scheduled every hour but only one records at a time and only the newest waiting one is
+#   kept (the concurrency queue), so the next session starts as soon as one ends, even when GitHub skips some
+#   scheduled runs. Skipped and replaced runs show as "cancelled" in the Actions tab: that is expected.
+# Once a day (03:47 UTC): refresh GFW's events (loitering, port visits; GFW_TOKEN), merge the buffer into
+#   library/tracks after each ship's newest GFW position, add the GFW events as stand-in positions, rebuild the
+#   console data (prebuilt/) and commit. When GFW track data for those hours arrives, it replaces both.
 #
 # Needs one repository secret, AISSTREAM_API_KEY (free key from https://aisstream.io;
 # Settings > Secrets and variables > Actions). Without it the recording step does nothing and says so.
@@ -14,7 +18,7 @@ name: aisstream positions
 
 on:
   schedule:
-    - cron: "17 */2 * * *"   # record
+    - cron: "17 * * * *"     # record (one at a time, back to back: see above)
     - cron: "47 3 * * *"     # merge into the library and rebuild the console data
   workflow_dispatch:
     inputs:
@@ -35,7 +39,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 355
     env:
       MERGE: ${{ github.event.schedule == '47 3 * * *' || inputs.merge == true }}
     steps:
@@ -50,15 +54,24 @@ jobs:
         if: env.MERGE != 'true'
         run: pip install "pandas>=2.0" "websockets>=12"
 
-      - name: Record 20 minutes of positions
+      - name: Record 5 h 40 min of positions
         if: env.MERGE != 'true'
         env:
           AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
-        run: python ais_live.py --seconds 1200
+        run: python ais_live.py --seconds 20400
 
       - name: Install (merge and build)
         if: env.MERGE == 'true'
         run: pip install -r requirements.txt
+
+      - name: Refresh GFW events (last 2 months)
+        # GFW's events service still works while its track service is paused; a failure here (GFW down, no
+        # token) still lets the merge go ahead with the events already in the library
+        if: env.MERGE == 'true'
+        continue-on-error: true
+        env:
+          GFW_TOKEN: ${{ secrets.GFW_TOKEN }}
+        run: python gfw_fetch.py --enrich --months 2
 
       - name: Merge into the library
         if: env.MERGE == 'true'
@@ -76,17 +89,18 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add -A ais_buffer 2>/dev/null || true
-          git add library/ais_status.json 2>/dev/null || true
           if [ "$MERGE" = "true" ]; then
-            git add library/vessels.csv library/tracks prebuilt 2>/dev/null || true
+            git add library/ais_status.json library/vessels.csv library/tracks prebuilt 2>/dev/null || true
+            git add library/gfw_events.csv library/gfw_vessel_info.csv 2>/dev/null || true
             msg="aisstream positions merged $(date -u +%Y-%m-%d)"
           else
+            git add library/ais_recorder.json 2>/dev/null || true
             msg="aisstream positions $(date -u +%Y-%m-%dT%H:%M)Z"
           fi
           if git diff --cached --quiet; then
             echo "Nothing new."
             exit 0
           fi
-          git commit -m "$msg" -m "Near-shore AIS from aisstream.io."
+          git commit -m "$msg" -m "Near-shore AIS from aisstream.io; GFW events (CC BY-NC 4.0)."
           for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
           exit 1

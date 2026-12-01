@@ -143,5 +143,5 @@
  },
  "fixed": true,
  "note": "Default detection model on 4 labelled benchmark files (19 ships): 7 of 8 surveys found, 0 false alarms. Compare other models under Analyst \u25b8 Compare models.",
- "stamp": "4eec6fd2459a69f5"
+ "stamp": "26ee056eb2ecb83a"
 }

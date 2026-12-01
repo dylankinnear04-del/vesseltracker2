@@ -94,15 +94,29 @@ def voyages(calls: pd.DataFrame, track_end) -> pd.DataFrame:
     return v
 
 
+STAND_IN_FEEDS = ("aisstream", "gfw_event")   # stand-in positions (ais_live.py): not continuous coverage
+
+
+def stand_in(track: pd.DataFrame) -> np.ndarray:
+    """True for each fix that is a stand-in position (near-shore aisstream, a GFW event), not a continuous track.
+    A gap next to one is a gap in our data, not the ship going dark."""
+    if "feed" not in track:
+        return np.zeros(len(track), bool)
+    return track["feed"].fillna("").astype(str).isin(STAND_IN_FEEDS).to_numpy()
+
+
 def ais_gaps(track: pd.DataFrame, min_hours: float = GAP_HOURS, ports: pd.DataFrame | None = None) -> pd.DataFrame:
     """
     Consecutive positions more than min_hours apart (the ship went dark, or out of coverage).
     With ports: holes that start and end at the same port are port stays, not gaps.
+    Holes next to a stand-in position (stand_in) are gaps in our data, not counted.
     """
     t = _clean(track)
     if len(t) < 2:
         return pd.DataFrame(columns=GAP_COLS)
-    dh = t["time"].diff().dt.total_seconds().div(3600).to_numpy()
+    dh = t["time"].diff().dt.total_seconds().div(3600).to_numpy().copy()
+    si = stand_in(t)
+    dh[1:][si[:-1] | si[1:]] = 0.0
     at_port = None
     if ports is not None and len(ports):
         idx, km = nearest_port(t["lat"], t["lon"], ports)
