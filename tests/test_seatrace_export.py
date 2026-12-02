@@ -312,3 +312,17 @@ def test_event_cable_survey_line_across_the_antimeridian(monkeypatch):
     ev = {"center": [40.0, 179.9], "L": {"lines": [{"a": [40.0, 179.5], "b": [40.0, -179.5]}]}}
     assert sx.event_cable(ev) is None
     assert seen and all(abs(x) >= 179.4 for x in seen)        # sampled across ±180, not round the globe
+
+
+def test_banner_names_stand_in_sources_when_gfw_tracks_end_early():
+    b = {"T0": "2026-06-01T00:00:00+00:00", "AS_OF": 24 * 182.0, "zones": [],
+         "meta": {"positions_feed": {"gfw": 10, "gfw_event": 5, "aisstream": 2}, "gfw_until": "2026-10-29T23:30:00"}}
+    banner, _ = sx.header_text(b)
+    assert "tracks 1 Jun – 29 Oct, then GFW events + aisstream.io to 30 Nov 2026" in banner and "updated daily" in banner
+    b["meta"] = {"positions_feed": {"gfw": 10, "gfw_event": 0, "aisstream": 0}, "gfw_until": "2026-11-30T00:00:00"}
+    assert "real AIS: Global Fishing Watch, 1 Jun – 30 Nov 2026" in sx.header_text(b)[0]
+
+
+def test_meta_counts_positions_by_source(blob):
+    f = blob["meta"]["positions_feed"]
+    assert set(f) == {"gfw", "aisstream", "gfw_event"} and sum(f.values()) == blob["meta"]["positions_raw"]

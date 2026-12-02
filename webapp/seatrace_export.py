@@ -272,6 +272,7 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
     # --- vessels -------------------------------------------------------------------------------
     vessels, vid = [], {}
     positions_raw = positions_kept = 0
+    feeds, gfw_until = {"gfw": 0, "aisstream": 0, "gfw_event": 0}, None   # where the positions came from
     for (ds, vs), tr in tracks.items():
         row = lib_of.get((ds, vs))
         name = (row["name"] if row is not None else ds) or vs
@@ -281,6 +282,14 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
         thinned = thin(tr)
         positions_raw += len(tr)
         positions_kept += len(thinned)
+        feed = tr["feed"].fillna("").astype(str) if "feed" in tr else pd.Series("", index=tr.index)
+        for k in ("aisstream", "gfw_event"):
+            feeds[k] += int((feed == k).sum())
+        real = ~feed.isin(["aisstream", "gfw_event"])
+        feeds["gfw"] += int(real.sum())
+        if real.any():
+            last = tr.loc[real, "time"].max()
+            gfw_until = last if gfw_until is None or last > gfw_until else gfw_until
         sel = lambda df: df[(df["dataset"] == ds) & (df["vessel"] == vs)] if len(df) else df   # noqa: E731
         calls = [{"port": port_index(c["lat"], c["lon"]), "t0": hours(c["start"], t0), "t1": hours(c["end"], t0),
                   "arrObserved": True, "open": bool(c["open"])} for _, c in sel(intel_r["calls"]).iterrows()]
@@ -427,7 +436,9 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
 
     blob = {"eezLines": eez_lines(), "T0": t0.isoformat(), "AS_OF": round((newest - t0) / H, 1), "vessels": vessels,
             "events": events, "screened": screened, "ports": ports, "zones": zones_list(isa_features), "ree": ree_list(),
-            "hotspots": hotspots, "meta": {"positions_raw": positions_raw, "positions_embedded": positions_kept},
+            "hotspots": hotspots, "meta": {"positions_raw": positions_raw, "positions_embedded": positions_kept,
+                                             "positions_feed": feeds,
+                                             "gfw_until": pd.Timestamp(gfw_until).isoformat() if gfw_until is not None else None},
             "gfwVal": gfw_validation(intel_r, gev, events, t0, newest), "extras": {"cables": cable_layer()}}
     for ev in events:
         ev["cable"] = event_cable(ev)
@@ -613,9 +624,20 @@ def header_text(blob: dict) -> tuple[str, str]:
     t0 = pd.Timestamp(blob["T0"])
     t1 = t0 + pd.Timedelta(hours=blob["AS_OF"])
     when = f"{t0:%-d %b} – {t1:%-d %b %Y}"
-    banner = (f"Unclassified · real AIS: Global Fishing Watch, {when} · GFW events & registry, last 12 months · "
+    meta = blob.get("meta") or {}
+    feeds, until = meta.get("positions_feed") or {}, meta.get("gfw_until")
+    stand_in = [label for label, key in (("GFW events", "gfw_event"), ("aisstream.io", "aisstream")) if feeds.get(key)]
+    u = pd.Timestamp(until) if until else None
+    if u is not None and u.tzinfo is None and t1.tzinfo is not None:
+        u = u.tz_localize("UTC")
+    if u is not None and stand_in and u < t1 - pd.Timedelta(days=1):   # GFW tracks end early: say what fills in
+        ais = (f"AIS: Global Fishing Watch tracks {t0:%-d %b} – {u:%-d %b}, then " + " + ".join(stand_in) +
+               f" to {t1:%-d %b %Y}")
+    else:
+        ais = f"real AIS: Global Fishing Watch, {when}"
+    banner = (f"Unclassified · {ais} · GFW events & registry, last 12 months · "
               + ("ISA contract areas (live)" if blob.get("zones") else "ISA contract areas unavailable") +
-              " · Marine Regions EEZs · updated weekly · research prototype")
+              " · Marine Regions EEZs · updated daily · research prototype")
     return _html.escape(banner), _html.escape("Deep-sea mineral activity intelligence · Survey Detector")
 
 
