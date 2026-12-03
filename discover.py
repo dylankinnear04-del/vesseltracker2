@@ -1,0 +1,145 @@
+"""
+Ship discovery: find ships we were not following by what they do in deep-sea mining areas.
+
+Every week, GFW's events (loitering, AIS gaps) are pulled for ALL ships inside the mining watch areas
+(seabed-resource regions + national seabed-mining zones), last 12 months. Fishing boats, fishing gear,
+passenger ships and stops near ports are dropped; each remaining ship gets a score from its type and what it
+did there, and ships above the bar are added to the library as Discovered (spec:
+docs/superpowers/specs/2026-12-03-ship-discovery-design.md).
+
+    python discover.py          # sweep, update library/discovered.csv and library/vessels.csv
+
+Needs GFW_TOKEN (or gfw_token.txt). GFW data: CC BY-NC 4.0.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import math
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+
+HERE = Path(__file__).resolve().parent
+LIBRARY = HERE / "library"
+REFERENCE = HERE / "reference_data"
+DISCOVERED_FILE = LIBRARY / "discovered.csv"
+EVENTS_URL = "https://gateway.api.globalfishingwatch.org/v3/events"
+USER_AGENT = "SurveyDetector/1.0 (non-commercial research)"
+DATASETS = {"public-global-loitering-events:latest": "loitering", "public-global-gaps-events:latest": "gap"}
+
+MINING_CATEGORIES = {"Polymetallic nodules", "Cobalt-rich crusts", "Seafloor massive sulphides",
+                     "Rare-earth-rich mud", "Phosphorite", "Marine placers"}
+TYPE_WEIGHT = {"seismic_vessel": 1.0, "other_non_fishing": 0.7, "": 0.6, "unknown": 0.6,
+               "carrier": 0.25, "bunker": 0.25, "cargo": 0.25, "tanker": 0.25}
+OTHER_WEIGHT = 0.5
+DROP_TYPES = {"fishing", "gear", "passenger", "inactive"}
+PORT_KM = 50.0          # loitering starting this close to a port is harbour waiting, not work at sea
+MIN_SCORE = 0.35
+MIN_HOURS = 24.0
+MIN_STOPS = 2
+CAP = 150               # most discovered ships kept in the library
+NEW_DAYS = 30           # the site shows NEW this long after discovery
+COLUMNS = ["mmsi", "vessel_id", "name", "flag", "gfw_type", "first_seen", "last_seen", "score", "hours", "stops",
+           "areas", "status", "why"]
+
+
+# ---------- areas ---------------------------------------------------------------------------------------------------
+
+def box_polygons(min_lon: float, min_lat: float, max_lon: float, max_lat: float) -> list:
+    """GeoJSON Polygons for a lon/lat box; a box crossing 180 (min_lon > max_lon) becomes two."""
+    def poly(a, b):
+        return {"type": "Polygon", "coordinates": [[[a, min_lat], [b, min_lat], [b, max_lat], [a, max_lat], [a, min_lat]]]}
+    if min_lon > max_lon:
+        return [poly(min_lon, 180.0), poly(-180.0, max_lon)]
+    return [poly(max(-180.0, min_lon), min(180.0, max_lon))]
+
+
+def areas() -> list:
+    """[{name, geometry}]: the seabed-mineral regions (boxes) and the national seabed-mining zones."""
+    out = []
+    res = pd.read_csv(REFERENCE / "seabed_resources.csv")
+    for _, r in res[res["category"].isin(MINING_CATEGORIES)].iterrows():
+        for g in box_polygons(float(r["min_lon"]), float(r["min_lat"]), float(r["max_lon"]), float(r["max_lat"])):
+            out.append({"name": str(r["name"]), "geometry": g})
+    nat = json.loads((REFERENCE / "national_seabed_areas.geojson").read_text())
+    for f in nat.get("features", []):
+        if f.get("geometry", {}).get("type") in ("Polygon", "MultiPolygon"):
+            out.append({"name": str(f["properties"].get("name", "national area")), "geometry": f["geometry"]})
+    return out
+
+
+# ---------- events --------------------------------------------------------------------------------------------------
+
+def _num(x):
+    try:
+        v = float(x)
+        return None if math.isnan(v) else v
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_events(page: dict, area: str) -> list:
+    """The page's events worth keeping: ships that are not fishing / gear / passenger / inactive, and loitering
+    not starting within PORT_KM of a port (unknown distance: kept)."""
+    rows = []
+    for e in (page or {}).get("entries", []) or []:
+        v = e.get("vessel") if isinstance(e, dict) else None
+        if not isinstance(v, dict):
+            continue
+        gfw_type = str(v.get("type") or "").lower()
+        if gfw_type in DROP_TYPES:
+            continue
+        kind = "gap" if "gap" in str(e.get("type") or "") else "loitering"
+        port_km = _num((e.get("distances") or {}).get("startDistanceFromPortKm"))
+        if kind == "loitering" and port_km is not None and port_km < PORT_KM:
+            continue
+        t0, t1 = pd.to_datetime(e.get("start"), errors="coerce", utc=True), pd.to_datetime(e.get("end"), errors="coerce", utc=True)
+        if pd.isna(t0) or pd.isna(t1):
+            continue
+        pos = e.get("position") or {}
+        mmsi = str(v.get("ssvid") or "").strip()
+        rows.append({"mmsi": mmsi if mmsi.isdigit() and len(mmsi) == 9 else "", "vessel_id": str(v.get("id") or ""),
+                     "name": str(v.get("name") or "").strip(), "flag": str(v.get("flag") or ""), "gfw_type": gfw_type,
+                     "kind": kind, "start": t0, "end": t1, "hours": round((t1 - t0).total_seconds() / 3600, 2),
+                     "lat": _num(pos.get("lat")), "lon": _num(pos.get("lon")), "area": area})
+    return rows
+
+
+def _why(stops: int, hours: float, areas: list, t0, t1) -> str:
+    where = " and ".join(areas[:2]) + (f" and {len(areas) - 2} more" if len(areas) > 2 else "")
+    span = f"{t0:%b} – {t1:%b %Y}" if t0.year == t1.year else f"{t0:%b %Y} – {t1:%b %Y}"
+    return f"{stops} stops ({hours:,.0f} h) in {where}, {span}"
+
+
+def score_ships(events: pd.DataFrame) -> pd.DataFrame:
+    """One row per ship (by MMSI, or GFW vessel id without one): hours and stops of loitering in the areas,
+    areas visited (loitering and gaps), score = type weight x activity, passes the bar, and why."""
+    cols = ["mmsi", "vessel_id", "name", "flag", "gfw_type", "hours", "stops", "areas", "score", "passes", "why"]
+    if events is None or not len(events):
+        return pd.DataFrame(columns=cols)
+    ev = events.copy()
+    ev["key"] = ev["mmsi"].where(ev["mmsi"] != "", "vid:" + ev["vessel_id"])
+    out = []
+    for _, g in ev.groupby("key"):
+        lo = g[g["kind"] == "loitering"].drop_duplicates(["start", "end"])
+        hours, stops = float(lo["hours"].sum()), int(len(lo))
+        area_list = sorted(set(g["area"]))
+        named = g[g["name"] != ""]
+        last = (named if len(named) else g).sort_values("start").iloc[-1]
+        gfw_type = str(last["gfw_type"])
+        weight = TYPE_WEIGHT.get(gfw_type, OTHER_WEIGHT)
+        activity = 0.5 * min(1, hours / 240) + 0.3 * min(1, stops / 10) + 0.2 * min(1, len(area_list) / 3)
+        score = round(weight * activity, 3)
+        mmsi = str(last["mmsi"])
+        passes = bool(mmsi and score >= MIN_SCORE and hours >= MIN_HOURS and stops >= MIN_STOPS)
+        why = _why(stops, hours, area_list, g["start"].min(), g["end"].max())
+        out.append({"mmsi": mmsi, "vessel_id": str(last["vessel_id"]), "name": str(last["name"]), "flag": str(last["flag"]),
+                    "gfw_type": gfw_type, "hours": round(hours, 1), "stops": stops, "areas": ";".join(area_list),
+                    "score": score, "passes": passes, "why": why if mmsi else "no MMSI; " + why})
+    return pd.DataFrame(out, columns=cols).sort_values("score", ascending=False).reset_index(drop=True)
