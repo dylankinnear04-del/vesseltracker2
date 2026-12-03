@@ -159,3 +159,38 @@ def test_second_sweep_keeps_first_seen_and_updates_last_seen(tmp_path):
     d = pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi")
     assert n["new"] == 0 and d.loc["412000001", "first_seen"] == "2026-12-07" and d.loc["412000001", "last_seen"] == "2026-12-14"
     assert (pd.read_csv(lib / "vessels.csv", dtype=str)["mmsi"] == "412000001").sum() == 1
+
+
+# ---------- Task 3: groups, aisstream order, track pull -------------------------------------------------------------
+
+def _lib_with_discovered(tmp_path):
+    lib = small_library(tmp_path)                          # Sonne 211627240, not on the watchlist below
+    discover.update_library(scores(("412000001", True, 0.9)), lib, D(2026, 12, 7))
+    pd.DataFrame({"name": ["Watch Ship"], "MMSI": ["563000003"], "flag": ["SGP"]}).to_csv(lib / "watch.csv", index=False)
+    return lib
+
+
+def test_discovered_ships_join_the_mining_group(tmp_path, monkeypatch):
+    from webapp import data
+    lib = _lib_with_discovered(tmp_path)
+    monkeypatch.setattr(data, "LIBRARY", lib)
+    monkeypatch.setattr(data, "WATCHLIST", lib / "watch.csv")
+    got = data.library().set_index("mmsi")
+    assert got.loc["412000001", "mining"] and not got.loc["211627240", "mining"]
+    assert str(lib / "discovered.csv") in {f for f, _ in data.library_files()}
+
+
+def test_followed_mmsis_puts_watchlist_then_discovered_first(tmp_path, monkeypatch):
+    import ais_live
+    lib = _lib_with_discovered(tmp_path)
+    cat = pd.read_csv(lib / "vessels.csv", dtype=str)
+    cat.loc[len(cat)] = {"name": "Watch Ship", "mmsi": "563000003"}
+    cat.to_csv(lib / "vessels.csv", index=False)
+    monkeypatch.setattr(ais_live, "WATCHLIST", lib / "watch.csv")
+    assert ais_live.followed_mmsis(lib)[:2] == ["563000003", "412000001"]
+
+
+def test_discovered_ships_join_the_watchlist_track_pull(tmp_path):
+    lib = _lib_with_discovered(tmp_path)
+    w = discover.as_watchlist(lib)
+    assert list(w["mmsi"]) == ["412000001"] and w["gfw_type"].iloc[0] == "seismic_vessel" and w["flag3"].iloc[0] == "CHN"

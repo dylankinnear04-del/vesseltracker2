@@ -209,6 +209,22 @@ def discovered(library: Path = LIBRARY) -> pd.DataFrame:
     return pd.read_csv(f, dtype=str).fillna("").reindex(columns=COLUMNS, fill_value="")
 
 
+def added_mmsis(library: Path = LIBRARY) -> list:
+    """MMSIs the sweep added to the library, best score first."""
+    d = discovered(library)
+    d = d[(d["status"] == "added") & (d["mmsi"] != "")]
+    return list(d.assign(_s=pd.to_numeric(d["score"], errors="coerce")).sort_values("_s", ascending=False)["mmsi"])
+
+
+def as_watchlist(library: Path = LIBRARY) -> pd.DataFrame:
+    """Discovered ships in gfw_fetch.read_watchlist's shape (name, mmsi, flag3, type, gfw_type), so the weekly
+    track pull includes them when GFW's track service is back."""
+    d = discovered(library)
+    d = d[(d["status"] == "added") & (d["mmsi"] != "")]
+    return pd.DataFrame({"name": d["name"].str.title(), "mmsi": d["mmsi"], "flag3": d["flag"].str.upper(),
+                         "type": d["gfw_type"], "gfw_type": d["gfw_type"]}).reset_index(drop=True)
+
+
 def _ship_type(gfw_type: str) -> str:
     return "Seismic vessel (GFW)" if gfw_type == "seismic_vessel" else \
         ("Other (GFW)" if gfw_type in ("other_non_fishing", "", "unknown") else f"{gfw_type.replace('_', ' ').capitalize()} (GFW)")
@@ -296,7 +312,11 @@ def main(argv=None) -> int:
     print(f"Sweeping {n_areas} areas, {start} to {end}", flush=True)
     events, failed = sweep(tok, start, end)
     scores = score_ships(events)
+    before = set(added_mmsis(LIBRARY))
     n = update_library(scores, LIBRARY, today)
+    new = [m for m in added_mmsis(LIBRARY) if m not in before]
+    if new:      # a full year of registry details and events for the new ships (the weekly step pulls 2 months)
+        gfw_fetch.enrich(tok, end - dt.timedelta(days=365), end, only=new)
     counts = {"date": today.isoformat(), "areas": n_areas, "failed": failed, "events": int(len(events)), **n}
     write_status(counts)
     print(f"{n_areas} areas ({len(failed)} failed), {len(events)} events, {n['candidates']} candidate ships: "

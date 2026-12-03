@@ -39,6 +39,7 @@ BUFFER_DIR = HERE / "ais_buffer"   # one file per recording session, so a long s
 STATUS_FILE = LIBRARY / "ais_status.json"      # written by the daily merge
 RECORDER_FILE = LIBRARY / "ais_recorder.json"  # written by the recording sessions (their own file: no git conflicts)
 EVENTS_FILE = LIBRARY / "gfw_events.csv"
+WATCHLIST = LIBRARY / "watchlist_deep_sea_mining.csv"
 URL = "wss://stream.aisstream.io/v0/stream"
 SOURCE = "aisstream"
 EVENT_SOURCE = "gfw_event"
@@ -220,8 +221,20 @@ def prefer_gfw(track: pd.DataFrame) -> pd.DataFrame:
 
 
 def followed_mmsis(library: Path = LIBRARY) -> list:
+    """The library's MMSIs in priority order for aisstream's 200-ship limit: the mining watchlist, then ships the
+    area sweep discovered (best score first), then the rest."""
+    import discover
     cat = pd.read_csv(library / "vessels.csv", dtype=str).fillna("")
-    return sorted({m for m in cat.get("mmsi", []) if re.fullmatch(r"\d{9}", m)})
+    ships = sorted({m for m in cat.get("mmsi", []) if re.fullmatch(r"\d{9}", m)})
+    try:
+        w = pd.read_csv(WATCHLIST, dtype=str)
+        col = next((c for c in w.columns if c.strip().lower() == "mmsi"), None)
+        watch = set(w[col].dropna().str.strip()) if col else set()
+    except (FileNotFoundError, pd.errors.EmptyDataError):
+        watch = set()
+    found = [m for m in discover.added_mmsis(library) if m in ships]
+    first = [m for m in ships if m in watch] + [m for m in found if m not in watch]
+    return first + [m for m in ships if m not in set(first)]
 
 
 def merge_into_library(buffer: Path = BUFFER_DIR, library: Path = LIBRARY) -> dict:

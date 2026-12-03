@@ -59,6 +59,7 @@ from pathlib import Path
 import pandas as pd
 
 import ais_live
+import discover
 
 HERE = Path(__file__).resolve().parent
 LIBRARY = HERE / "library"
@@ -429,10 +430,12 @@ def merge_csv(path: Path, new: pd.DataFrame, key: list[str]) -> None:
     both.to_csv(path, index=False)
 
 
-def enrich(tok: str, start: dt.date, end: dt.date) -> None:
-    """Registry details and events for every library ship with an MMSI and a track."""
+def enrich(tok: str, start: dt.date, end: dt.date, only: list | None = None) -> None:
+    """Registry details and events for every library ship with an MMSI and a track (only: just these MMSIs)."""
     cat = pd.read_csv(LIBRARY / "vessels.csv", dtype=str).fillna("")
     mmsis = sorted({m for m, f in zip(cat["mmsi"], cat["track_file"]) if re.fullmatch(r"\d{9}", m) and f})
+    if only is not None:
+        mmsis = [m for m in mmsis if m in set(only)]
     print(f"GFW registry and events for {len(mmsis)} ships, {start} to {end}")
     infos, events = [], []
     for i, m in enumerate(mmsis, 1):
@@ -506,6 +509,7 @@ def main():
     linked = added = 0
     if args.watchlist:
         w = read_watchlist(Path(args.watchlist))
+        w = pd.concat([w, discover.as_watchlist(LIBRARY)], ignore_index=True).drop_duplicates("mmsi")   # + area sweep
         names = {r.mmsi: r._asdict() for r in w.itertuples(index=False)}
         seismic = w[w["gfw_type"] == "seismic_vessel"]
         others = w[w["gfw_type"] != "seismic_vessel"]

@@ -44,7 +44,7 @@ env:
 jobs:
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150   # the area sweep (discover.py) and up to 150 discovered ships
     steps:
       - uses: actions/checkout@v4
 
@@ -79,6 +79,15 @@ jobs:
           GFW_TOKEN: ${{ secrets.GFW_TOKEN }}
         run: python gfw_fetch.py --months "$MONTHS"
 
+      - name: Discover new ships (area sweep of the mining areas)
+        # every ship GFW saw stopping in the mining areas; the best new ones join the library (discover.py),
+        # with a year of registry details and events
+        id: discover
+        continue-on-error: true
+        env:
+          GFW_TOKEN: ${{ secrets.GFW_TOKEN }}
+        run: python discover.py
+
       - name: Registry details and events (port visits, loitering, encounters)
         id: enrich
         continue-on-error: true
@@ -102,6 +111,7 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add library/vessels.csv library/tracks
           git add library/gfw_vessel_info.csv library/gfw_events.csv 2>/dev/null || true
+          git add library/discovered.csv 2>/dev/null || true
           git add prebuilt 2>/dev/null || true
           git add library/gfw_status.json 2>/dev/null || true
           git add library/screening_list.csv.gz library/screening_list.json 2>/dev/null || true
@@ -114,7 +124,7 @@ jobs:
           git push
 
       - name: Report a failed pull
-        if: steps.mining.outcome == 'failure' || steps.china.outcome == 'failure' || steps.enrich.outcome == 'failure' || steps.screening.outcome == 'failure' || steps.console.outcome == 'failure'
+        if: steps.mining.outcome == 'failure' || steps.china.outcome == 'failure' || steps.enrich.outcome == 'failure' || steps.discover.outcome == 'failure' || steps.screening.outcome == 'failure' || steps.console.outcome == 'failure'
         run: |
-          echo "::error::A step failed (deep-sea mining: ${{ steps.mining.outcome }}, China: ${{ steps.china.outcome }}, registry/events: ${{ steps.enrich.outcome }}, screening list: ${{ steps.screening.outcome }}, console data: ${{ steps.console.outcome }}). Data from the other steps was still committed."
+          echo "::error::A step failed (deep-sea mining: ${{ steps.mining.outcome }}, China: ${{ steps.china.outcome }}, registry/events: ${{ steps.enrich.outcome }}, discovery: ${{ steps.discover.outcome }}, screening list: ${{ steps.screening.outcome }}, console data: ${{ steps.console.outcome }}). Data from the other steps was still committed."
           exit 1
