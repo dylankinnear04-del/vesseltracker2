@@ -326,3 +326,42 @@ def test_banner_names_stand_in_sources_when_gfw_tracks_end_early():
 def test_meta_counts_positions_by_source(blob):
     f = blob["meta"]["positions_feed"]
     assert set(f) == {"gfw", "aisstream", "gfw_event"} and sum(f.values()) == blob["meta"]["positions_raw"]
+
+
+# ---------------------------------------------------------------- ship discovery (discover.py)
+def test_extras_discovery_shape(blob):
+    d = blob["extras"]["discovery"]
+    assert {"swept", "candidates", "added", "known", "passed", "sweepDate", "newDays", "passedTop"} <= set(d)
+    assert d["newDays"] == 30 and isinstance(d["passedTop"], list)
+    assert set(blob["extras"]["discovered"]) <= {v["id"] for v in blob["vessels"]}
+
+
+def _disc(tmp_path, rows):
+    import discover
+    cols = discover.COLUMNS
+    pd.DataFrame([{**{c: "" for c in cols}, **r} for r in rows], columns=cols).to_csv(tmp_path / "discovered.csv", index=False)
+    (tmp_path / "gfw_status.json").write_text('{"discovery": {"date": "2026-12-07", "areas": 30, "candidates": 3, '
+                                              '"added": 1, "new": 1, "known": 1, "passed": 1}}')
+    return tmp_path
+
+
+def test_discovery_extras_marks_discovered_and_active_but_not_watchlist(tmp_path, monkeypatch):
+    lib = _disc(tmp_path, [
+        {"mmsi": "412000001", "status": "added", "first_seen": "2026-12-07", "why": "12 stops", "score": "0.8", "areas": "CCZ;X"},
+        {"mmsi": "211627240", "status": "known", "first_seen": "2026-12-07", "why": "5 stops", "score": "0.5", "areas": "CCZ"},
+        {"mmsi": "563000003", "status": "known", "first_seen": "2026-12-07", "why": "w", "score": "0.5", "areas": "CCZ"},
+        {"mmsi": "355000004", "status": "passed", "name": "TANKER", "flag": "PAN", "gfw_type": "bunker", "why": "p", "score": "0.2"}])
+    monkeypatch.setattr(data, "LIBRARY", lib)
+    monkeypatch.setattr(sx, "_watchlist", lambda: {"563000003"})
+    blob = {"vessels": [{"id": "a", "mmsi": "412000001"}, {"id": "b", "mmsi": "211627240"}, {"id": "c", "mmsi": "563000003"}]}
+    x = sx.discovery_extras(blob)
+    assert x["discovered"]["a"]["status"] == "discovered" and x["discovered"]["a"]["areas"] == ["CCZ", "X"]
+    assert x["discovered"]["b"]["status"] == "active" and "c" not in x["discovered"]
+    assert x["discovery"]["swept"] == 30 and x["discovery"]["sweepDate"] == "2026-12-07"
+    assert x["discovery"]["passedTop"][0]["name"] == "Tanker"
+
+
+def test_discovery_extras_without_a_sweep(tmp_path, monkeypatch):
+    monkeypatch.setattr(data, "LIBRARY", tmp_path)
+    x = sx.discovery_extras({"vessels": []})
+    assert x["discovered"] == {} and x["discovery"]["sweepDate"] is None and x["discovery"]["added"] == 0
