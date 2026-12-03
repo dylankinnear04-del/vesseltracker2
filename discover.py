@@ -143,3 +143,166 @@ def score_ships(events: pd.DataFrame) -> pd.DataFrame:
                     "gfw_type": gfw_type, "hours": round(hours, 1), "stops": stops, "areas": ";".join(area_list),
                     "score": score, "passes": passes, "why": why if mmsi else "no MMSI; " + why})
     return pd.DataFrame(out, columns=cols).sort_values("score", ascending=False).reset_index(drop=True)
+
+
+# ---------- sweep ---------------------------------------------------------------------------------------------------
+
+def _post(tok: str):
+    def post(url: str, body: dict) -> dict:
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+            "Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=180) as r:
+                    return json.loads(r.read())
+            except urllib.error.HTTPError as exc:
+                if exc.code == 429 and attempt < 2:          # another request of this account is running
+                    time.sleep(30)
+                    continue
+                if exc.code >= 500 and attempt < 2:
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                raise
+            except urllib.error.URLError:
+                if attempt < 2:
+                    time.sleep(10 * (attempt + 1))
+                    continue
+                raise
+        raise RuntimeError("unreachable")
+    return post
+
+
+def sweep(tok: str, start: dt.date, end: dt.date, post=None) -> tuple[pd.DataFrame, list]:
+    """Loitering and gap events of every ship in every watch area (paged); (events, names of failed areas).
+    One area failing does not stop the others."""
+    post = post or _post(tok)
+    rows, failed = [], []
+    for a in areas():
+        try:
+            for ds in DATASETS:
+                offset = 0
+                while True:
+                    body = {"datasets": [ds], "startDate": start.isoformat(), "endDate": end.isoformat(),
+                            "geometry": a["geometry"]}
+                    page = post(f"{EVENTS_URL}?limit=1000&offset={offset}", body)
+                    rows += parse_events(page, a["name"])
+                    if not page.get("nextOffset"):
+                        break
+                    offset = page["nextOffset"]
+        except Exception as exc:                               # one area failing should not stop the rest
+            print(f"  {a['name']}: {type(exc).__name__}: {exc}", flush=True)
+            if a["name"] not in failed:
+                failed.append(a["name"])
+    df = pd.DataFrame(rows)
+    if len(df) and failed:
+        df = df[~df["area"].isin(failed)]                      # a half-swept area counts as failed
+    return df.reset_index(drop=True), failed
+
+
+# ---------- library -------------------------------------------------------------------------------------------------
+
+def discovered(library: Path = LIBRARY) -> pd.DataFrame:
+    """library/discovered.csv (every candidate ever seen), or an empty frame with its columns."""
+    f = library / DISCOVERED_FILE.name
+    if not f.exists() or not f.stat().st_size:
+        return pd.DataFrame(columns=COLUMNS)
+    return pd.read_csv(f, dtype=str).fillna("").reindex(columns=COLUMNS, fill_value="")
+
+
+def _ship_type(gfw_type: str) -> str:
+    return "Seismic vessel (GFW)" if gfw_type == "seismic_vessel" else \
+        ("Other (GFW)" if gfw_type in ("other_non_fishing", "", "unknown") else f"{gfw_type.replace('_', ' ').capitalize()} (GFW)")
+
+
+def update_library(scores: pd.DataFrame, library: Path, today: dt.date) -> dict:
+    """Record this sweep in discovered.csv and add the best new ships (up to CAP discovered in all) to vessels.csv.
+    Statuses: added (in the library because of the sweep), known (already in the library), passed. Rows are
+    never removed, and a ship once added or known stays so."""
+    from gfw_fetch import FLAG_NAMES
+    day = today.isoformat()
+    old = discovered(library)
+    key = lambda r: r["mmsi"] or "vid:" + r["vessel_id"]           # noqa: E731
+    rec = {key(r): dict(r) for _, r in old.iterrows()}
+    cat_path = library / "vessels.csv"
+    cat = pd.read_csv(cat_path, dtype=str).fillna("")
+    in_lib = set(cat["mmsi"])
+    room = CAP - sum(1 for r in rec.values() if r["status"] == "added")
+    n = {"candidates": int(len(scores)), "added": 0, "new": 0, "known": 0, "passed": 0}
+    for _, s in scores.sort_values("score", ascending=False).iterrows():
+        k = key(s)
+        r = rec.get(k)
+        if r is None:
+            r = {c: "" for c in COLUMNS}
+            n["new"] += 1
+        r.update({"mmsi": s["mmsi"], "vessel_id": s["vessel_id"], "name": s["name"] or r["name"],
+                  "flag": s["flag"] or r["flag"], "gfw_type": s["gfw_type"], "last_seen": day,
+                  "score": f"{float(s['score']):.3f}", "hours": f"{float(s['hours']):.1f}", "stops": str(int(s["stops"])),
+                  "areas": s["areas"], "why": s["why"]})
+        if r["status"] in ("added", "known"):
+            pass                                                   # stays, whatever this week's score
+        elif s["mmsi"] and s["mmsi"] in in_lib:
+            if s["passes"]:
+                r.update(status="known", first_seen=day)
+            else:
+                r["status"] = "passed"
+        elif s["passes"] and room > 0:
+            r.update(status="added", first_seen=day)
+            room -= 1
+            n["added"] += 1
+            name = (s["name"] or s["mmsi"]).title()
+            if name.lower() in set(cat["name"].str.lower()):
+                name = f"{name} ({s['flag']})"
+            cat.loc[len(cat)] = {**{c: "" for c in cat.columns}, "name": name,
+                                 "flag": FLAG_NAMES.get(s["flag"].upper(), s["flag"]), "mmsi": s["mmsi"],
+                                 "ship_type": _ship_type(s["gfw_type"]),
+                                 "notes": f"Discovered {day} by the area sweep: {s['why']}.",
+                                 "source": "Identity and events: Global Fishing Watch (area sweep)",
+                                 "track_file": f"gfw_{s['mmsi']}.csv"}
+            in_lib.add(s["mmsi"])
+        else:
+            r["status"] = "passed"
+        rec[k] = r
+    n["known"] = sum(1 for r in rec.values() if r["status"] == "known")
+    n["passed"] = int(sum(1 for _, s in scores.iterrows() if rec[key(s)]["status"] == "passed"))
+    out = pd.DataFrame(list(rec.values()), columns=COLUMNS)
+    out["_s"] = pd.to_numeric(out["score"], errors="coerce")
+    out.sort_values("_s", ascending=False).drop(columns="_s").to_csv(library / DISCOVERED_FILE.name, index=False)
+    cat.to_csv(cat_path, index=False)
+    return n
+
+
+def write_status(counts: dict, library: Path = LIBRARY) -> None:
+    """The sweep's counts in gfw_status.json under "discovery". Deliberately no "ok" field: the website reads
+    ok=false entries there as a GFW track outage."""
+    f = library / "gfw_status.json"
+    try:
+        status = json.loads(f.read_text())
+    except (FileNotFoundError, ValueError):
+        status = {}
+    status["discovery"] = counts
+    f.write_text(json.dumps(status, indent=1, sort_keys=True) + "\n")
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--months", type=int, default=12, help="how far back (default 12)")
+    args = ap.parse_args(argv)
+    import gfw_fetch
+    tok = gfw_fetch.token()
+    today = dt.date.today()
+    end = today - dt.timedelta(days=4)                             # GFW's lag
+    start = end - dt.timedelta(days=round(args.months * 30.44))
+    n_areas = len(areas())
+    print(f"Sweeping {n_areas} areas, {start} to {end}", flush=True)
+    events, failed = sweep(tok, start, end)
+    scores = score_ships(events)
+    n = update_library(scores, LIBRARY, today)
+    counts = {"date": today.isoformat(), "areas": n_areas, "failed": failed, "events": int(len(events)), **n}
+    write_status(counts)
+    print(f"{n_areas} areas ({len(failed)} failed), {len(events)} events, {n['candidates']} candidate ships: "
+          f"{n['added']} added, {n['known']} already followed, {n['passed']} passed over.")
+    return 1 if failed and len(failed) == n_areas else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

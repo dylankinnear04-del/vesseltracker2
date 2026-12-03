@@ -75,3 +75,87 @@ def test_gaps_count_areas_not_hours():
 def test_ship_without_mmsi_never_passes():
     r = discover.score_ships(events_for("", "seismic_vessel", stops=20, hours_each=30, areas=["A"])).iloc[0]
     assert not r["passes"] and r["why"].startswith("no MMSI")
+
+
+# ---------- Task 2: sweep and library update ------------------------------------------------------------------------
+
+def small_library(tmp_path):
+    lib = tmp_path / "library"
+    (lib / "tracks").mkdir(parents=True)
+    pd.DataFrame([{"name": "Sonne", "flag": "Germany", "mmsi": "211627240", "imo": "", "callsign": "", "built": "",
+                   "ship_type": "Research vessel", "operator": "", "notes": "", "source": "",
+                   "track_file": "gfw_211627240.csv"}]).to_csv(lib / "vessels.csv", index=False)
+    return lib
+
+
+def scores(*rows):
+    return pd.DataFrame([{"mmsi": m, "vessel_id": "vid" + m, "name": "SHIP " + m, "flag": "CHN", "gfw_type": "seismic_vessel",
+                          "hours": 300.0, "stops": 12, "areas": "CCZ", "score": s, "passes": p,
+                          "why": "12 stops (300 h) in CCZ, May – Nov 2026"} for m, p, s in rows])
+
+
+def test_sweep_pages_and_collects_every_area(monkeypatch):
+    calls = []
+
+    def post(url, body):
+        calls.append((url, body["datasets"][0]))
+        return {"entries": [ev("seismic_vessel", 300)], "nextOffset": 1000 if "offset=0" in url else None}
+    monkeypatch.setattr(discover, "areas", lambda: [{"name": "A", "geometry": BOX}, {"name": "B", "geometry": BOX}])
+    df, failed = discover.sweep("T", D(2025, 12, 1), D(2026, 11, 29), post=post)
+    assert len(calls) == 8 and failed == [] and set(df["area"]) == {"A", "B"}
+
+
+def test_one_failing_area_does_not_stop_the_sweep(monkeypatch):
+    def post(url, body):
+        if body["geometry"] is BAD:
+            raise urllib.error.HTTPError(url, 503, "down", {}, None)
+        return {"entries": [ev("seismic_vessel", 300)]}
+    monkeypatch.setattr(discover, "areas", lambda: [{"name": "A", "geometry": BAD}, {"name": "B", "geometry": BOX}])
+    df, failed = discover.sweep("T", D(2025, 12, 1), D(2026, 11, 29), post=post)
+    assert failed == ["A"] and set(df["area"]) == {"B"}
+
+
+def test_new_ship_is_added_with_a_library_row(tmp_path):
+    lib = small_library(tmp_path)
+    n = discover.update_library(scores(("412000001", True, 0.8)), lib, D(2026, 12, 7))
+    cat = pd.read_csv(lib / "vessels.csv", dtype=str).fillna("")
+    row = cat[cat["mmsi"] == "412000001"].iloc[0]
+    assert n["added"] == 1 and n["new"] == 1 and row["track_file"] == "gfw_412000001.csv"
+    assert row["notes"].startswith("Discovered 2026-12-07 by the area sweep:")
+    d = pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi")
+    assert d.loc["412000001", "status"] == "added" and d.loc["412000001", "first_seen"] == "2026-12-07"
+
+
+def test_known_ship_is_marked_known_not_duplicated(tmp_path):
+    lib = small_library(tmp_path)
+    discover.update_library(scores(("211627240", True, 0.9)), lib, D(2026, 12, 7))
+    cat = pd.read_csv(lib / "vessels.csv", dtype=str).fillna("")
+    assert (cat["mmsi"] == "211627240").sum() == 1
+    assert cat.loc[cat["mmsi"] == "211627240", "track_file"].iloc[0] == "gfw_211627240.csv"
+    assert pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi").loc["211627240", "status"] == "known"
+
+
+def test_cap_keeps_best_and_never_removes(tmp_path, monkeypatch):
+    monkeypatch.setattr(discover, "CAP", 2)
+    lib = small_library(tmp_path)
+    discover.update_library(scores(("412000001", True, 0.5), ("412000002", True, 0.6)), lib, D(2026, 12, 7))
+    n = discover.update_library(scores(("412000003", True, 0.9)), lib, D(2026, 12, 14))
+    d = pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi")
+    assert n["added"] == 0 and d.loc["412000003", "status"] == "passed" and d.loc["412000001", "status"] == "added"
+
+
+def test_passed_ship_that_later_passes_is_added_and_keeps_first_seen_of_adding(tmp_path):
+    lib = small_library(tmp_path)
+    discover.update_library(scores(("412000001", False, 0.2)), lib, D(2026, 12, 7))
+    discover.update_library(scores(("412000001", True, 0.6)), lib, D(2026, 12, 14))
+    d = pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi")
+    assert d.loc["412000001", "status"] == "added" and d.loc["412000001", "first_seen"] == "2026-12-14"
+
+
+def test_second_sweep_keeps_first_seen_and_updates_last_seen(tmp_path):
+    lib = small_library(tmp_path)
+    discover.update_library(scores(("412000001", True, 0.6)), lib, D(2026, 12, 7))
+    n = discover.update_library(scores(("412000001", True, 0.7)), lib, D(2026, 12, 14))
+    d = pd.read_csv(lib / "discovered.csv", dtype=str).set_index("mmsi")
+    assert n["new"] == 0 and d.loc["412000001", "first_seen"] == "2026-12-07" and d.loc["412000001", "last_seen"] == "2026-12-14"
+    assert (pd.read_csv(lib / "vessels.csv", dtype=str)["mmsi"] == "412000001").sum() == 1
