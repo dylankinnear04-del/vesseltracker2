@@ -1,0 +1,92 @@
+# Every Sunday: the area sweep (discover.py). Global Fishing Watch events for ALL ships in the deep-sea mining
+# areas over the last 12 months; ships that worked there and that we were not following are added to the library
+# as Discovered, with a year of registry details and events. Monday's GFW update then pulls their tracks.
+#
+# Its own workflow because the sweep is long (about 2 hours for 30 areas): the weekly update keeps its time
+# limit, and the sweep does not hold the "gfw-update" queue the daily live-AIS merge uses. Only the short
+# console build at the end joins that queue.
+#
+# Needs the GFW_TOKEN repository secret. Data: Powered by Global Fishing Watch, CC BY-NC 4.0.
+
+name: Weekly ship discovery
+
+on:
+  schedule:
+    - cron: "0 5 * * 0"     # Sundays 05:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    concurrency:
+      group: discover-sweep
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Discover new ships (area sweep of the mining areas)
+        env:
+          GFW_TOKEN: ${{ secrets.GFW_TOKEN }}
+        run: python discover.py
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add library/discovered.csv library/vessels.csv library/gfw_status.json
+          git add library/gfw_vessel_info.csv library/gfw_events.csv 2>/dev/null || true
+          if git diff --cached --quiet; then
+            echo "Nothing new."
+            exit 0
+          fi
+          git commit -m "Weekly ship discovery $(date -u +%Y-%m-%d)" -m "Powered by Global Fishing Watch (CC BY-NC 4.0)."
+          for i in 1 2 3; do git pull --rebase origin main && git push && exit 0; sleep 15; done
+          exit 1
+
+  console:
+    needs: sweep
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: gfw-update          # shared with the weekly update and the console build: one commits at a time
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Build console data
+        run: python scripts/build_console_data.py
+
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add prebuilt
+          if git diff --cached --quiet; then
+            echo "Console data already current."
+            exit 0
+          fi
+          git commit -m "Console data after ship discovery"
+          git pull --rebase origin main
+          git push

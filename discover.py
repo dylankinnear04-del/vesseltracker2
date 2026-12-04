@@ -17,6 +17,7 @@ import argparse
 import datetime as dt
 import json
 import math
+import re
 import sys
 import time
 import urllib.error
@@ -33,10 +34,18 @@ EVENTS_URL = "https://gateway.api.globalfishingwatch.org/v3/events"
 USER_AGENT = "SurveyDetector/1.0 (non-commercial research)"
 DATASETS = {"public-global-loitering-events:latest": "loitering", "public-global-gaps-events:latest": "gap"}
 
+# Boxes over busy coastal shipping: tens of thousands of anchorage events, hours of paging, mostly noise.
+# Okinawa Trough (East China Sea): 44,000 events, 5 h, 300+ fishing / oil-and-gas ships above the bar (sweep of
+# 2026-12-03); its research ships are already followed.
+SKIP_AREAS = {"Okinawa Trough"}
 MINING_CATEGORIES = {"Polymetallic nodules", "Cobalt-rich crusts", "Seafloor massive sulphides",
                      "Rare-earth-rich mud", "Phosphorite", "Marine placers"}
-TYPE_WEIGHT = {"seismic_vessel": 1.0, "other_non_fishing": 0.7, "": 0.6, "unknown": 0.6,
-               "carrier": 0.25, "bunker": 0.25, "cargo": 0.25, "tanker": 0.25}
+TYPE_WEIGHT = {"seismic_vessel": 1.0, "other_non_fishing": 0.7, "": 0.4, "unknown": 0.4, "insufficient_data": 0.4,
+               "carrier": 0.25, "bunker": 0.25, "cargo": 0.25, "tanker": 0.25, "fishing": 0.25}
+# GFW identity classes that mark a ship as not survey/mining work (checked for ships above the bar; worst one wins)
+LOW_TYPES = ("fishing", "carrier", "tanker", "bunker", "cargo")
+FISHING_GEAR = re.compile(r"(?<!non_)fishing|longline|trawl|seine|jigger|gillnet|pole_and_line|pots|fixed_gear|troller|dredge|squid")
+GEAR_NAME = re.compile(r"%|\bNET\b|BUOY|IMULA|WANGBIAO|^\d+$", re.I)    # fishing-net buoys: "IMULA ... NET 12", "WANGBIAO-9543 100%"
 OTHER_WEIGHT = 0.5
 DROP_TYPES = {"fishing", "gear", "passenger", "inactive"}
 PORT_KM = 50.0          # loitering starting this close to a port is harbour waiting, not work at sea
@@ -44,6 +53,7 @@ MIN_SCORE = 0.35
 MIN_HOURS = 24.0
 MIN_STOPS = 2
 CAP = 150               # most discovered ships kept in the library
+ID_BUDGET_S = 1800      # most time spent on GFW identity checks per run; the rest wait a week
 NEW_DAYS = 30           # the site shows NEW this long after discovery
 COLUMNS = ["mmsi", "vessel_id", "name", "flag", "gfw_type", "first_seen", "last_seen", "score", "hours", "stops",
            "areas", "status", "why"]
@@ -64,7 +74,7 @@ def areas() -> list:
     """[{name, geometry}]: the seabed-mineral regions (boxes) and the national seabed-mining zones."""
     out = []
     res = pd.read_csv(REFERENCE / "seabed_resources.csv")
-    for _, r in res[res["category"].isin(MINING_CATEGORIES)].iterrows():
+    for _, r in res[res["category"].isin(MINING_CATEGORIES) & ~res["name"].isin(SKIP_AREAS)].iterrows():
         for g in box_polygons(float(r["min_lon"]), float(r["min_lat"]), float(r["max_lon"]), float(r["max_lat"])):
             out.append({"name": str(r["name"]), "geometry": g})
     nat = json.loads((REFERENCE / "national_seabed_areas.geojson").read_text())
@@ -93,7 +103,7 @@ def parse_events(page: dict, area: str) -> list:
         if not isinstance(v, dict):
             continue
         gfw_type = str(v.get("type") or "").lower()
-        if gfw_type in DROP_TYPES:
+        if gfw_type in DROP_TYPES or GEAR_NAME.search(str(v.get("name") or "").strip()):
             continue
         kind = "gap" if "gap" in str(e.get("type") or "") else "loitering"
         port_km = _num((e.get("distances") or {}).get("startDistanceFromPortKm"))
@@ -104,7 +114,7 @@ def parse_events(page: dict, area: str) -> list:
             continue
         pos = e.get("position") or {}
         mmsi = str(v.get("ssvid") or "").strip()
-        rows.append({"mmsi": mmsi if mmsi.isdigit() and len(mmsi) == 9 else "", "vessel_id": str(v.get("id") or ""),
+        rows.append({"mmsi": mmsi if mmsi.isdigit() and len(mmsi) == 9 and mmsi[0] in "234567" else "",   # MID 2xx-7xx "vessel_id": str(v.get("id") or ""),
                      "name": str(v.get("name") or "").strip(), "flag": str(v.get("flag") or ""), "gfw_type": gfw_type,
                      "kind": kind, "start": t0, "end": t1, "hours": round((t1 - t0).total_seconds() / 3600, 2),
                      "lat": _num(pos.get("lat")), "lon": _num(pos.get("lon")), "area": area})
@@ -137,12 +147,66 @@ def score_ships(events: pd.DataFrame) -> pd.DataFrame:
         activity = 0.5 * min(1, hours / 240) + 0.3 * min(1, stops / 10) + 0.2 * min(1, len(area_list) / 3)
         score = round(weight * activity, 3)
         mmsi = str(last["mmsi"])
-        passes = bool(mmsi and score >= MIN_SCORE and hours >= MIN_HOURS and stops >= MIN_STOPS)
+        passes = bool(mmsi and str(last["name"]).strip() and score >= MIN_SCORE and hours >= MIN_HOURS and stops >= MIN_STOPS)
         why = _why(stops, hours, area_list, g["start"].min(), g["end"].max())
         out.append({"mmsi": mmsi, "vessel_id": str(last["vessel_id"]), "name": str(last["name"]), "flag": str(last["flag"]),
                     "gfw_type": gfw_type, "hours": round(hours, 1), "stops": stops, "areas": ";".join(area_list),
                     "score": score, "passes": passes, "why": why if mmsi else "no MMSI; " + why})
     return pd.DataFrame(out, columns=cols).sort_values("score", ascending=False).reset_index(drop=True)
+
+
+def identity_types(search: dict) -> set:
+    """Every GFW class (ship types and gear types, lower case) in a /vessels/search response."""
+    out = set()
+    for e in (search or {}).get("entries", []) or []:
+        for c in e.get("combinedSourcesInfo", []) or []:
+            for key in ("shiptypes", "geartypes"):
+                out |= {str(t.get("name") or "").lower() for t in c.get(key, []) or [] if t.get("name")}
+    return out
+
+
+def _low_type(types: set) -> str:
+    """The worst identity class for scoring ('' when none): fishing gear counts as fishing."""
+    if any(FISHING_GEAR.search(t) for t in types):
+        return "fishing"
+    return next((t for t in LOW_TYPES if t in types), "")
+
+
+def refine(scores: pd.DataFrame, lookup, skip: set = frozenset(), budget_s: float | None = None) -> pd.DataFrame:
+    """Ships above the bar, re-checked against GFW's identity record (lookup(mmsi) -> set of classes): a ship that
+    GFW's registry or classifier also calls a tanker, carrier, cargo, bunker or fishing ship is scored with that
+    weight. Ships in `skip` (already followed) are not looked up. A ship whose lookup fails, or that the time budget
+    does not reach, is held back ("not checked yet") and comes up again in next week's sweep."""
+    out = scores.copy()
+    t0 = time.monotonic()
+    for i, r in out[out["passes"]].iterrows():
+        if r["mmsi"] in skip:
+            continue
+        low = None
+        if budget_s is None or time.monotonic() - t0 < budget_s:
+            try:
+                low = _low_type(lookup(r["mmsi"]))
+            except Exception as exc:
+                print(f"  identity {r['mmsi']}: {type(exc).__name__}: {exc}", flush=True)
+        if low is None:
+            out.loc[i, ["passes", "why"]] = [False, "not checked yet (GFW identity); " + r["why"]]
+            continue
+        old = TYPE_WEIGHT.get(r["gfw_type"], OTHER_WEIGHT)
+        if not low or TYPE_WEIGHT[low] >= old:
+            continue
+        score = round(r["score"] / old * TYPE_WEIGHT[low], 3)
+        out.loc[i, ["gfw_type", "score", "passes"]] = [low, score, score >= MIN_SCORE]
+    return out.sort_values("score", ascending=False).reset_index(drop=True)
+
+
+def _identity(tok: str, mmsi: str) -> set:
+    """GFW identity classes for one MMSI: one try, short timeout (the weekly job has a time limit)."""
+    import urllib.parse
+    url = "https://gateway.api.globalfishingwatch.org/v3/vessels/search?" + urllib.parse.urlencode(
+        [("query", mmsi), ("datasets[0]", "public-global-vessel-identity:latest")])
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {tok}", "User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=45) as r:
+        return identity_types(json.loads(r.read()))
 
 
 # ---------- sweep ---------------------------------------------------------------------------------------------------
@@ -151,20 +215,20 @@ def _post(tok: str):
     def post(url: str, body: dict) -> dict:
         req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
             "Authorization": f"Bearer {tok}", "Content-Type": "application/json", "User-Agent": USER_AGENT})
-        for attempt in range(3):
+        for attempt in range(4):
             try:
                 with urllib.request.urlopen(req, timeout=180) as r:
                     return json.loads(r.read())
             except urllib.error.HTTPError as exc:
-                if exc.code == 429 and attempt < 2:          # another request of this account is running
+                if exc.code == 429 and attempt < 3:          # another request of this account is running
                     time.sleep(30)
                     continue
-                if exc.code >= 500 and attempt < 2:
+                if exc.code >= 500 and attempt < 3:
                     time.sleep(10 * (attempt + 1))
                     continue
                 raise
-            except urllib.error.URLError:
-                if attempt < 2:
+            except (urllib.error.URLError, ConnectionError, TimeoutError):   # dropped connection, slow read
+                if attempt < 3:
                     time.sleep(10 * (attempt + 1))
                     continue
                 raise
@@ -312,6 +376,9 @@ def main(argv=None) -> int:
     print(f"Sweeping {n_areas} areas, {start} to {end}", flush=True)
     events, failed = sweep(tok, start, end)
     scores = score_ships(events)
+    old = discovered(LIBRARY)
+    followed = set(old.loc[old["status"].isin(["added", "known"]), "mmsi"]) if len(old) else set()
+    scores = refine(scores, lambda m: _identity(tok, m), skip=followed, budget_s=ID_BUDGET_S)
     before = set(added_mmsis(LIBRARY))
     n = update_library(scores, LIBRARY, today)
     new = [m for m in added_mmsis(LIBRARY) if m not in before]

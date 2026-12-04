@@ -194,3 +194,96 @@ def test_discovered_ships_join_the_watchlist_track_pull(tmp_path):
     lib = _lib_with_discovered(tmp_path)
     w = discover.as_watchlist(lib)
     assert list(w["mmsi"]) == ["412000001"] and w["gfw_type"].iloc[0] == "seismic_vessel" and w["flag3"].iloc[0] == "CHN"
+
+
+# ---------- Task 6: tuning after the first real sweep ---------------------------------------------------------------
+
+def test_parse_drops_fishing_buoys_by_name():
+    page = {"entries": [ev("", 300, mmsi="412000003"), ev("", 300, mmsi="412000004"), ev("", 300, mmsi="412000005"),
+                        ev("other_non_fishing", 300, mmsi="412000006")]}
+    for e, name in zip(page["entries"], ["IMULA 0564NBO NET 12", "WANGBIAO-9543  100%", "210700207", "TANGAROA"]):
+        e["vessel"]["name"] = name
+    assert [r["name"] for r in discover.parse_events(page, "X")] == ["TANGAROA"]
+
+
+def test_identity_types_reads_classes_and_gears():
+    search = {"entries": [{"combinedSourcesInfo": [{"shiptypes": [{"name": "OTHER_NON_FISHING"}],
+                                                    "geartypes": [{"name": "TANKER"}, {"name": "DRIFTING_LONGLINES"}]}]}]}
+    assert discover.identity_types(search) == {"other_non_fishing", "tanker", "drifting_longlines"}
+    assert discover.identity_types({}) == set()
+
+
+def test_refine_scores_down_tankers_carriers_and_fishing_but_not_research():
+    df = pd.concat([events_for(m, "other_non_fishing", stops=12, hours_each=30, areas=["A", "B", "C"])
+                    for m in ("412000001", "412000002", "412000003", "412000004")])
+    s = discover.score_ships(df)
+    assert s["passes"].all()
+    types = {"412000001": {"other_non_fishing"}, "412000002": {"other_non_fishing", "tanker"},
+             "412000003": {"carrier"}, "412000004": {"fishing", "drifting_longlines"}}
+    r = discover.refine(s, lambda m: types[m]).set_index("mmsi")
+    assert r.loc["412000001", "passes"] and r.loc["412000001", "gfw_type"] == "other_non_fishing"
+    assert not r.loc["412000002", "passes"] and r.loc["412000002", "gfw_type"] == "tanker"
+    assert not r.loc["412000003", "passes"] and not r.loc["412000004", "passes"]
+    assert r.loc["412000004", "gfw_type"] == "fishing"
+
+
+def test_refine_holds_back_a_ship_whose_lookup_fails_until_next_week():
+    s = discover.score_ships(events_for("412000001", "other_non_fishing", stops=12, hours_each=30, areas=["A", "B", "C"]))
+    def boom(m):
+        raise TimeoutError("slow")
+    r = discover.refine(s, boom).iloc[0]
+    assert not r["passes"] and r["why"].startswith("not checked yet")
+
+
+def test_refine_skips_ships_already_followed_and_stops_at_the_budget():
+    df = pd.concat([events_for(m, "other_non_fishing", stops=12, hours_each=30, areas=["A", "B", "C"])
+                    for m in ("412000001", "412000002", "412000003")])
+    seen = []
+    def lookup(m):
+        seen.append(m)
+        return {"tanker"}
+    r = discover.refine(discover.score_ships(df), lookup, skip={"412000001"}, budget_s=0).set_index("mmsi")
+    assert seen == [] and r.loc["412000001", "passes"]            # already followed: kept, not looked up
+    assert not r.loc["412000002", "passes"] and r.loc["412000002", "why"].startswith("not checked yet")
+
+
+def test_ship_without_a_name_never_passes():
+    df = events_for("412000001", "other_non_fishing", stops=12, hours_each=30, areas=["A", "B", "C"])
+    df["name"] = ""
+    assert not discover.score_ships(df).iloc[0]["passes"]
+
+
+def test_parse_drops_more_buoy_brands():
+    page = {"entries": [ev("", 300, mmsi="412000003")]}
+    page["entries"][0]["vessel"]["name"] = "IMULA 1558MTR-B-9"
+    assert discover.parse_events(page, "X") == []
+
+
+def test_post_retries_a_dropped_connection_and_a_read_timeout(monkeypatch):
+    calls = []
+
+    class Resp:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return b'{"entries": []}'
+
+    def fake_urlopen(req, timeout):
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionResetError(54, "Connection reset by peer")
+        if len(calls) == 2:
+            raise TimeoutError("The read operation timed out")
+        return Resp()
+    monkeypatch.setattr(discover.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(discover.time, "sleep", lambda s: None)
+    assert discover._post("t")("http://x", {}) == {"entries": []} and len(calls) == 3
+
+
+def test_busy_shipping_box_is_not_swept():
+    names = {x["name"] for x in discover.areas()}
+    assert "Okinawa Trough" not in names and "Prime Crust Zone (west)" in names
+
+
+def test_mmsi_without_a_country_code_counts_as_no_mmsi():
+    page = {"entries": [ev("other_non_fishing", 300, mmsi=m) for m in ("100000002", "900000009", "770000001")]}
+    assert [r["mmsi"] for r in discover.parse_events(page, "X")] == ["", "", "770000001"]
