@@ -33,7 +33,7 @@
   /* ---------- state ---------- */
   var top = D.events[0] || null;   /* Survey Detector: a season can have no detections */
   var S = {
-    tab: 'fleet', q: '', f: { flagged: false, watch: false, ret: false, active: false, cable: false }, open: {}, sel: new Set(),
+    tab: 'fleet', q: '', f: { flagged: false, watch: false, ret: false, active: false, cable: false, new: false }, open: {}, sel: new Set(),
     focus: top ? top.vessel : (D.vessels[0] ? D.vessels[0].id : null), ev: top ? top.id : null, t: E.AS_OF, playing: false, timer: null,
     pri: { P1: true, P2: true, P3: true, P4: true }, model: 'ALL', brief: -1,
     layers: { zones: true, eez: true, ree: true, hot: true, grat: true, tracks: true, events: true, gaps: true, calls: true, known: false, coord: true, gfw: true },
@@ -54,7 +54,24 @@
   }
 
   /* ---------- fleet browser ---------- */
-  var FCH = [['flagged', 'Has detections'], ['ret', 'Same-port return'], ['watch', 'Mining watchlist'], ['cable', 'Cable watch']];
+  /* Survey Detector: ships the weekly area sweep found (discover.py; extras.discovered). Dismiss hides the badge
+     in this browser only (localStorage; every access guarded: storage can be blocked) */
+  var DISC = (E.EXTRAS && E.EXTRAS.discovered) || {}, DISCS = (E.EXTRAS && E.EXTRAS.discovery) || {};
+  var DISMISS_KEY = 'st-dismissed-new';
+  function dismissed() { try { return JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]') || []; } catch (err) { return []; } }
+  function dismissNew(id) { var d = dismissed(); if (d.indexOf(id) < 0) d.push(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify(d)); } catch (err) { /* blocked: this session only */ DISMISSED_MEM.push(id); } }
+  var DISMISSED_MEM = [];
+  function disc(v) { var x = v && DISC[v.id]; return x && dismissed().indexOf(v.id) < 0 && DISMISSED_MEM.indexOf(v.id) < 0 ? x : null; }
+  function discDay(x) { return x && x.firstSeen ? Date.parse(x.firstSeen + 'T00:00:00Z') : null; }
+  function discNew(x) { var t = discDay(x); return !!(x && x.status === 'discovered' && t !== null && Date.now() - t <= (DISCS.newDays || 30) * DAY); }
+  function discText(x) { var t = discDay(x), d = t !== null ? fDs(t) : ''; return x.status === 'active' ? 'Active in mining areas since ' + d : 'Discovered ' + d; }
+  function discBadge(v) {
+    var x = disc(v); if (!x) return '';
+    var lab = x.status === 'active' ? 'ACTIVE' : discNew(x) ? 'NEW' : 'FOUND';
+    return ' <span class="newtag' + (lab === 'NEW' ? ' is-new' : '') + '" title="' + esc(discText(x) + ' · ' + x.why) + '">' + lab + '</span>';
+  }
+  var nDisc = D.vessels.filter(function (v) { return disc(v); }).length;
+  var FCH = [['flagged', 'Has detections'], ['ret', 'Same-port return'], ['watch', 'Mining watchlist'], ['cable', 'Cable watch']].concat(nDisc ? [['new', 'New ships ' + nDisc]] : []);
   function renderFChips() { $('fchips').innerHTML = FCH.map(function (c) { return '<button class="chip" type="button" data-f="' + c[0] + '" aria-pressed="' + S.f[c[0]] + '">' + c[1] + '</button>'; }).join(''); }
   function vMatch(v) {
     var q = S.q.trim().toLowerCase();
@@ -64,6 +81,7 @@
     if (S.f.ret && !v.sameReturns) return false;
     if (S.f.watch && !isWatch(v)) return false;
     if (S.f.cable && !(E.cableFlag && E.cableFlag(v))) return false;
+    if (S.f.new && !disc(v)) return false;
     return true;
   }
   function stPill(v) {
@@ -83,7 +101,7 @@
       var rows = !open ? '' : '<div class="grp-sel"><button class="link" type="button" data-grpsel="' + k + '">' + (allSel ? 'Clear all from ' : 'Show all from ') + esc(E.COUNTRY[k]) + '</button></div>' + vs.map(function (v) {
         return '<div class="vrow' + (S.focus === v.id ? ' is-focus' : '') + '">' +
           '<input type="checkbox" id="cb-' + v.id + '" data-sel="' + v.id + '"' + (S.sel.has(v.id) ? ' checked' : '') + ' aria-label="Show ' + esc(v.name) + ' track on map">' +
-          '<button class="vbtn" type="button" data-focus="' + v.id + '"><span class="nm">' + (isWatch(v) ? '★ ' : '') + esc(v.name) + cbBadge(v) + '</span><span class="sub">' + stPill(v) + ' ' + esc(E.CLASS[v.cls].label.replace(' vessel', '')) + '</span></button>' +
+          '<button class="vbtn" type="button" data-focus="' + v.id + '"><span class="nm">' + (isWatch(v) ? '★ ' : '') + esc(v.name) + cbBadge(v) + discBadge(v) + '</span><span class="sub">' + stPill(v) + ' ' + esc(E.CLASS[v.cls].label.replace(' vessel', '')) + '</span></button>' +
           (v.top ? '<span class="ptag ' + v.top.tier + '" title="Top priority">' + v.top.tier + '</span>' : '<span class="ptag none" title="No detections">–</span>') + '</div>';
       }).join('');
       return '<div class="grp"><button class="grp-h" type="button" data-grp="' + k + '" aria-expanded="' + open + '"><svg class="chev" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span class="flag">' + k + '</span><span class="nm">' + esc(E.COUNTRY[k]) + '</span><span class="evc">' + (nev ? nev + ' det' : '') + '</span><span class="cnt">' + vs.length + '</span></button>' + rows + '</div>';
@@ -497,7 +515,7 @@
     steps.push({ k: 'Bottom line up front', bluf: true, title: 'Judgments from ' + span + ' of real AIS', theatre: true, sel: flagged, kj: [],
       trust: '<b>Why trust the detections:</b> ' + (site ? 'the stationkeeping model matches Chikyu’s documented rare-earth mud test, and ' : '') + GV.skAgree + ' of ' + GV.sk + ' station detections coincide with Global Fishing Watch’s own, independently computed loitering events. The survey detector finds ' + RG.survey.tp + ' of ' + (RG.survey.tp + RG.survey.fn) + ' surveys in the labeled test set with no false alarms.' });
     steps.push({ k: 'The season', title: MON(E.T_START) + ' to ' + MON(E.AS_OF) + ' in 25 seconds', lapse: true,
-      pts: [D.stats.vessels + ' ships and ' + D.stats.positionsRaw.toLocaleString() + ' positions: ' + feedText() + '.', 'Each ship trails its last four days. Yellow squares are surveys and purple dots are stationkeeping. Each one flashes when it starts.', 'Ship colours follow each ship’s highest priority: orange P2, blue P3, grey P4.'],
+      pts: [D.stats.vessels + ' ships and ' + D.stats.positionsRaw.toLocaleString() + ' positions: ' + feedText() + '.'].concat(discPoint()).concat(['Each ship trails its last four days. Yellow squares are surveys and purple dots are stationkeeping. Each one flashes when it starts.', 'Ship colours follow each ship’s highest priority: orange P2, blue P3, grey P4.']),
       so: nAsia + ' of ' + D.events.length + ' detections are in the East and South China Seas and the waters around Japan. Only ' + isa.length + ' fall inside ISA contract areas.' });
     if (walkE) {
       var L1 = walkE.L, wv = V[walkE.vessel], nFix = wv.pts.filter(function (p) { return p.t >= walkE.t0 && p.t <= walkE.t1; }).length;
@@ -701,6 +719,24 @@
     return out;
   }
 
+  /* Survey Detector: the briefing's discovery point (none when the sweep found nothing) */
+  function discPoint() {
+    var all = D.vessels.filter(function (v) { return DISC[v.id] && DISC[v.id].status === 'discovered'; });
+    if (!all.length) return [];
+    var wk = all.filter(function (v) { var t = discDay(DISC[v.id]); return t !== null && Date.now() - t <= 7 * DAY; });
+    var top = (wk.length ? wk : all).slice().sort(function (a, b) { return (DISC[b.id].score || 0) - (DISC[a.id].score || 0); }).slice(0, 3);
+    return [wk.length + ' ship' + (wk.length === 1 ? '' : 's') + ' discovered this week (' + all.length + ' in all): ' + top.map(function (v) { return esc(v.name); }).join(', ') + '. Filter the fleet list by <b>New ships</b>.'];
+  }
+
+  /* Survey Detector: Validation section on the weekly area sweep (discover.py) */
+  function discoverySec() {
+    var G = DISCS; if (!G.sweepDate) return '';
+    return '<section><h3>2c · Discovery sweep: ships found by what they do</h3><p>Every week, Global Fishing Watch’s loitering and AIS-gap events are pulled for <b>all</b> ships inside ' + G.swept + ' deep-sea mining areas (seabed-mineral regions, the Cook Islands and Minamitorishima zones), over the last 12 months. Fishing boats, fishing gear and net buoys, passenger ships and stops within 50 km of a port are dropped (Okinawa Trough is not swept: its box covers the East China Sea anchorages). Each remaining ship is scored by type (seismic 1.0, other non-fishing 0.7, unknown 0.4, tankers, cargo, carriers and fishing ships 0.25) times activity (hours stopped, number of stops, areas visited). Before a ship above the bar is added, its GFW identity record (registry and classifier) is checked: a ship GFW also calls a tanker, carrier, cargo or fishing ship is scored as one. Ships scoring at least 0.35, with a name, 24 h or more and at least 2 stops, are added to the library automatically, up to 150.</p>' +
+      '<div class="tiers" style="grid-template-columns:repeat(4,1fr)"><div class="tier"><b>' + G.candidates + '</b><span>CANDIDATE SHIPS LAST SWEEP</span></div><div class="tier P3"><b>' + G.added + '</b><span>DISCOVERED AND ADDED</span></div><div class="tier"><b>' + G.known + '</b><span>ALREADY FOLLOWED, ACTIVE</span></div><div class="tier"><b>' + G.passed + '</b><span>PASSED OVER</span></div></div>' +
+      (G.passedTop.length ? '<p><b>Closest misses.</b> The best-scoring ships that were not added: the first ones to check by hand.</p><div class="tw"><table class="t"><thead><tr><th>Ship</th><th>Flag</th><th>GFW type</th><th class="n">Score</th><th>Activity</th></tr></thead><tbody>' + G.passedTop.map(function (p) { return '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.flag) + '</td><td>' + esc((p.gfwType || 'unknown').replace(/_/g, ' ')) + '</td><td class="n">' + (p.score === null ? '–' : p.score.toFixed(2)) + '</td><td>' + esc(p.why) + '</td></tr>'; }).join('') + '</tbody></table></div>' : '') +
+      '<p class="muted" style="font-size:11.5px">Last sweep ' + esc(G.sweepDate) + (G.failed && G.failed.length ? ', ' + G.failed.length + ' area(s) failed and will be retried next week' : '') + '. GFW v3 events API, area search (discover.py).</p></section>';
+  }
+
   /* ---------- method sheet ---------- */
   function showSheet(title, body) { $('sheet').innerHTML = '<header><h2>' + esc(title) + '</h2><button class="x" type="button" id="sheet-x" aria-label="Close"><svg width="12" height="12" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" stroke-width="1.5"/></svg></button></header><div class="body">' + body + '</div>'; $('method').classList.add('on'); $('sheet-x').focus(); }
   function methodSheet() {
@@ -717,6 +753,7 @@
       '<tr><td><b>Interface</b></td><td>SeaTrace, a JMU capstone prototype, adapted to the Survey Detector pipeline</td><td>Layout, scoring engine, briefing and review workflow from SeaTrace; data, ports, routes, uploads and model comparison from the Survey Detector.</td></tr>' +
       '<tr><td><b>Mineral contract areas</b></td><td>International Seabed Authority public map service, read live (not stored), <a href="https://www.isa.org.jm/maps" target="_blank" rel="noopener">isa.org.jm/maps</a></td><td>' + st.zones + ' active contracts: nodules (PMN), polymetallic sulphides (PMS), cobalt-rich crusts (CFC).</td></tr>' +
       '<tr><td><b>EEZs</b></td><td>Marine Regions World EEZ v12 (VLIZ), <a href="https://www.marineregions.org/" target="_blank" rel="noopener">marineregions.org</a></td><td>Each detection centre looked up against the EEZ polygons; ' + D.eezLines.length.toLocaleString() + ' boundary lines (200 nm limits, median lines, treaties, unsettled and joint-regime lines) drawn on the map, simplified to about 2 km.</td></tr>' +
+      (DISCS.sweepDate ? '<tr><td><b>Discovered ships</b></td><td>Global Fishing Watch v3 events API, area search (loitering, AIS gaps) over ' + DISCS.swept + ' mining areas, weekly, by <span class="mono">discover.py</span>; ship types checked against GFW’s vessel identity records</td><td>' + DISCS.added + ' ships added automatically (at most 150): score of ship type × activity at least 0.35, with 24 h or more and at least 2 stops away from ports. Marked NEW for ' + (DISCS.newDays || 30) + ' days; Validation lists the closest misses.</td></tr>' : '') +
       '<tr><td><b>Submarine cables</b></td><td>TeleGeography, <a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">Submarine Cable Map</a></td><td>Routes are schematic (a few km). Cable watch: a ship is flagged when the share of its stopped time (under 3 kn, more than 10 km from any port or cable landing) spent within 5 km of a cable is at least 1.5× the share of its underway time spent there, for 24 h or more; cable-laying and repair ships are labelled, not flagged. Only ships we follow are watched.</td></tr>' +
       '<tr><td><b>Seafloor shading</b></td><td>GEBCO Compilation Group, GEBCO Grid, via <a href="https://wms.gebco.net/" target="_blank" rel="noopener">GEBCO WMS</a></td><td>Map layer only (Layers ▸ Seafloor). Seamounts and ridges in the scoring come from the NOAA ETOPO 2022 grid.</td></tr>' +
       '<tr><td><b>Water depth</b></td><td>GEBCO 2020 grid via <a href="https://www.opentopodata.org/" target="_blank" rel="noopener">OpenTopoData</a></td><td>Depth sampled at each detection centre only (15 arc-second grid).</td></tr>' +
@@ -729,7 +766,7 @@
       [['Resource context', 22, 'Inside an ISA contract area scores by mineral type; within 300 km of Minamitorishima 0.8; on a seamount whose slopes reach cobalt-crust depth (800–2,500 m) 0.75; on another seamount or a mid-ocean ridge 0.6 (the detection in water deeper than 200 m; on the ETOPO 2022 grid, a high that rises at least 1,000 m above the floor 25–75 km out, tops out deeper than 200 m, stands above at least 90% of that ring, with no coastline within 25 km; a ridge is such a high inside a seafloor-sulphide region; fast-spreading and back-arc vent fields, with less relief, are not caught); within 300 km of an ISA area half; otherwise low.'], ['Vessel class', 22, 'Mining 1.0, drilling 0.9, resource survey and deep-submergence 0.75, offshore support and research 0.5, oil and gas 0.35, coast guard 0.25.'], ['EEZ / jurisdiction', 16, 'Inside a foreign EEZ 1.0; inside an overlapping claim 0.75; high seas in an area sponsored by another state 0.8; within 50 km of a foreign boundary 0.6; high seas 0.4; own EEZ 0.15.'], ['Water depth', 10, 'Deeper than 1,000 m 1.0; 200–1,000 m 0.6; shelf 0.15; land cell 0.05.'], ['Pattern of life', 10, 'Repeat visits, other vessels at the same site, several operations per voyage, same-port cycles.'], ['Multi-vessel activity', 8, 'Another detection within 80 km overlapping by at least 12 h.'], ['AIS gaps', 6, 'A gap over 12 h at sea within 7 days before or during the operation.'], ['Recency', 6, 'Relative to the latest fix in the data.']].map(function (r) { return '<tr><td><b>' + r[0] + '</b></td><td class="n">' + r[1] + '%</td><td>' + r[2] + '</td></tr>'; }).join('') +
       '</tbody></table></div><p>Tiers: P1 at 0.70 and above, P2 at 0.50, P3 at 0.35, P4 below. No detection in this window reaches P1. The weights are a starting point for analysts to tune.</p></section>' +
       '<section><h3>Limits</h3><p>Hourly, 1 km gridded positions cannot show dynamic-positioning corrections or collector lanes, so the pilot-collection model is not run. Vessel class is inferred. EEZ lookups follow Marine Regions, which does not encode every contested claim (for example, most South China Sea claims). Global Fishing Watch data is licensed for non-commercial use; check terms before government use.</p>' +
-      (st.feed.gfw_event || st.feed.aisstream ? '<p><b>Stand-in positions.</b> GFW event and aisstream positions are not a continuous track. A gap next to one is a gap in our data, so it is not counted as the ship going dark (AIS gaps, cable-watch dark episodes). A station built from one GFW event position repeated hourly has no real radius or drift, so those two factors and the GFW cross-check are held at a neutral 0.5 in its confidence, and it is left out of the GFW cross-check in Validation. Surveys cannot be detected from event positions; near-shore aisstream fixes can show them close to a coast.</p>' : '') + '</section>';
+      (st.feed.gfw_event || st.feed.aisstream ? '<p><b>Stand-in positions.</b> GFW event and aisstream positions are not a continuous track. A gap next to one is a gap in our data, so it is not counted as the ship going dark (AIS gaps, cable-watch dark episodes). A station built from one GFW event position repeated hourly has no real radius or drift, so those two factors and the GFW cross-check are held at a neutral 0.5 in its confidence, and it is left out of the GFW cross-check in Validation. Surveys cannot be detected from event positions; near-shore aisstream fixes can show them close to a coast.</p>' : '') + (DISCS.sweepDate ? '<p><b>Discovered ships.</b> Discovered ships are found automatically from where they stopped: a lead to check, not evidence of mining. While GFW’s track service is paused they show stations only.</p>' : '') + '</section>';
     showSheet('Method & data', b);
   }
 
@@ -771,7 +808,7 @@
         '<div class="tw"><table class="t"><thead><tr><th>Pass criterion</th><th>Observed</th><th>Result</th></tr></thead><tbody>' + chk.map(function (c) { return '<tr><td>' + esc(c[0]) + '</td><td>' + esc(c[1]) + '</td><td style="font-weight:600;color:' + (c[2] === true ? 'var(--ok)' : c[2] === null ? 'var(--p2)' : 'var(--p1)') + '">' + (c[2] === true ? 'Pass' : c[2] === null ? 'Pending' : 'Fail') + '</td></tr>'; }).join('') + '</tbody></table></div>' +
         '<div class="tw"><table class="t"><thead><tr><th>GFW event</th><th>Window (UTC)</th><th>Detail</th></tr></thead><tbody>' + g.events.map(function (x) { return '<tr><td>' + esc(x.kind) + '</td><td class="mono">' + fDT(x.t0) + ' → ' + fDT(x.t1) + '</td><td>' + esc(x.label) + '</td></tr>'; }).join('') + '</tbody></table></div>' +
         '<p><b>Finding:</b> ' + (durH / 24).toFixed(1) + ' days nearly motionless in ' + Math.round(-st.depth).toLocaleString() + ' m of water' + (back ? ', then a return to port' : '') + '. GFW’s event record bounds every position in the event to ' + bw.toFixed(2) + ' × ' + bh.toFixed(2) + ' km. ' + chk.filter(function (c) { return c[2] === true; }).length + ' of ' + chk.length + ' criteria pass.</p><p class="muted" style="font-size:11.5px">' + esc(g.source) + '</p></section>'; }()) +
-      gfwValSec() +
+      gfwValSec() + discoverySec() +
       '<section><h3>3 · Analyst review of the real detections</h3><p>Precision on real data needs human labels. In each detection’s Case panel, mark <b>CONFIRMED</b> for real survey or station work and <b>DISMISSED</b> for false alarms. The numbers below update as you go.</p>' +
       '<div class="tiers"><div class="tier"><b>' + (all.tp + all.fp) + '/' + all.n + '</b><span>REVIEWED</span></div><div class="tier P3"><b>' + pct(all.prec) + '</b><span>PRECISION · ALL</span></div><div class="tier P3"><b>' + pct(sv2.prec) + '</b><span>SURVEYS</span></div><div class="tier P3"><b>' + pct(sk.prec) + '</b><span>STATIONKEEPING</span></div></div>' +
       '<div class="tw"><table class="t"><thead><tr><th>Water depth</th><th>Detections</th><th>Confirmed</th><th>Dismissed</th><th>Precision</th></tr></thead><tbody>' + [['Shelf (< 200 m)', band(0, 200)], ['Slope (200–1,000 m)', band(200, 1000)], ['Deep (> 1,000 m)', band(1000, 99999)]].map(function (r) { return '<tr><td>' + r[0] + '</td>' + r[1].map(function (x) { return '<td class="n">' + x + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>' +
@@ -1068,6 +1105,7 @@
   window.SEATRACE = { E: E, D: D, V: V, S: S, EVI: EVI, map: map, LAYERS: LAYERS, store: store, renderLayers: renderLayers,
     renderIntel: renderIntel, renderAlerts: renderAlerts, renderFleet: renderFleet, renderMap: renderMap, focusEvent: focusEvent,
     focusVessel: focusVessel, setView: setView, caseOf: caseOf, toast: toast, copy: copy, esc: esc, fDs: fDs, fD: fD,
+    disc: disc, discNew: discNew, discText: discText, dismissNew: dismissNew,
     groups: [gZones, gRee, gHot, gKnown, gGrat, gDyn, gMk] };
 
   /* ---------- init ---------- */
