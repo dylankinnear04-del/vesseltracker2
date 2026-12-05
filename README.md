@@ -347,6 +347,42 @@ add it as a repository secret named `AISSTREAM_API_KEY`:
 (it asks for the value; or Settings > Secrets and variables > Actions on GitHub).
 Without the key the workflow runs and records nothing.
 
+## Ship discovery: finding ships nobody flagged
+
+```bash
+python discover.py               # sweep the mining areas, update library/discovered.csv and vessels.csv
+```
+
+The watchlist only covers ships someone already suspected. Every Sunday
+(`.github/workflows/discover_weekly.yml`, about 2 hours) `discover.py` asks Global Fishing
+Watch for the loitering and AIS-gap events of **every** ship inside 29 deep-sea mining
+areas (the nodule, crust, sulphide, rare-earth mud, phosphorite and placer regions of
+`reference_data/seabed_resources.csv`, plus the Cook Islands and Minamitorishima zones)
+over the last 12 months. Okinawa Trough is left out: its box covers the East China Sea
+anchorages.
+
+- Fishing boats, fishing gear and net buoys (names like `IMULA ... NET`, `WANGBIAO ... 100%`),
+  passenger ships, stops within 50 km of a port, and MMSIs without a country code are dropped.
+- Each ship is scored: type weight (seismic 1.0, other non-fishing 0.7, unknown 0.4; tanker,
+  cargo, carrier, bunker, fishing 0.25) x activity (hours stopped, number of stops, areas visited).
+- A ship scoring at least 0.35, with a name, 24 h or more and at least 2 stops is checked
+  against its GFW identity record; if GFW also calls it a tanker, carrier, cargo or fishing
+  ship it is scored as one. The rest are **added to the library automatically** (at most 150),
+  with a year of GFW registry details and events, and join the Mining ships group.
+- Nothing is ever removed. `library/discovered.csv` lists every ship seen, `added`, `known`
+  (already followed) or `passed` (below the bar, with the reason).
+
+On the site, discovered ships carry a NEW tag for 30 days (then FOUND), library ships the
+sweep saw working there carry ACTIVE, and the fleet's **New ships** filter lists them. The
+ship card says why each was found and has a Dismiss button (this browser only). Validation
+section 2c shows the counts and the closest misses. A discovered ship is a lead found
+automatically, not a finding. While GFW tracks are paused they have stations from events
+but no survey lines.
+
+First sweep (4 Dec 2026): 5,858 ships, 102 added, 19 already followed. They include De Beers'
+diamond ships off Namibia, cable ships, a drillship, tin-dredging tugs off Bangka and research and seismic
+ships of ten flags.
+
 ## Cable watch: ships over undersea cables
 
 To keep watch for attacks on undersea fibre-optic cables, Layers ▸ **Submarine

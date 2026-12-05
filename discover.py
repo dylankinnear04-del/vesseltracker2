@@ -45,7 +45,7 @@ TYPE_WEIGHT = {"seismic_vessel": 1.0, "other_non_fishing": 0.7, "": 0.4, "unknow
 # GFW identity classes that mark a ship as not survey/mining work (checked for ships above the bar; worst one wins)
 LOW_TYPES = ("fishing", "carrier", "tanker", "bunker", "cargo")
 FISHING_GEAR = re.compile(r"(?<!non_)fishing|longline|trawl|seine|jigger|gillnet|pole_and_line|pots|fixed_gear|troller|dredge|squid")
-GEAR_NAME = re.compile(r"%|\bNET\b|BUOY|IMULA|WANGBIAO|^\d+$", re.I)    # fishing-net buoys: "IMULA ... NET 12", "WANGBIAO-9543 100%"
+GEAR_NAME = re.compile(r"%|\bNET\b|BUOY|IMULA|WANGBIAO|NETFISH|^\d+$", re.I)    # fishing-net buoys: "IMULA ... NET 12", "WANGBIAO-9543 100%"
 OTHER_WEIGHT = 0.5
 DROP_TYPES = {"fishing", "gear", "passenger", "inactive"}
 PORT_KM = 50.0          # loitering starting this close to a port is harbour waiting, not work at sea
@@ -124,7 +124,13 @@ def parse_events(page: dict, area: str) -> list:
 def _why(stops: int, hours: float, areas: list, t0, t1) -> str:
     where = " and ".join(areas[:2]) + (f" and {len(areas) - 2} more" if len(areas) > 2 else "")
     span = f"{t0:%b} – {t1:%b %Y}" if t0.year == t1.year else f"{t0:%b %Y} – {t1:%b %Y}"
-    return f"{stops} stops ({hours:,.0f} h) in {where}, {span}"
+    return f"{stops} stop{'' if stops == 1 else 's'} ({hours:,.0f} h) in {where}, {span}"
+
+
+def _named(name: str) -> bool:
+    """A usable ship name: not empty and not garbled by AIS bit errors (more than 4 symbols)."""
+    name = name.strip()
+    return bool(name) and len(re.findall(r"[^A-Za-z0-9 ]", name)) <= 4
 
 
 def score_ships(events: pd.DataFrame) -> pd.DataFrame:
@@ -147,7 +153,7 @@ def score_ships(events: pd.DataFrame) -> pd.DataFrame:
         activity = 0.5 * min(1, hours / 240) + 0.3 * min(1, stops / 10) + 0.2 * min(1, len(area_list) / 3)
         score = round(weight * activity, 3)
         mmsi = str(last["mmsi"])
-        passes = bool(mmsi and str(last["name"]).strip() and score >= MIN_SCORE and hours >= MIN_HOURS and stops >= MIN_STOPS)
+        passes = bool(mmsi and _named(str(last["name"])) and score >= MIN_SCORE and hours >= MIN_HOURS and stops >= MIN_STOPS)
         why = _why(stops, hours, area_list, g["start"].min(), g["end"].max())
         out.append({"mmsi": mmsi, "vessel_id": str(last["vessel_id"]), "name": str(last["name"]), "flag": str(last["flag"]),
                     "gfw_type": gfw_type, "hours": round(hours, 1), "stops": stops, "areas": ";".join(area_list),

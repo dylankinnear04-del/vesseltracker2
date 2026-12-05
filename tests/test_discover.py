@@ -177,6 +177,7 @@ def test_discovered_ships_join_the_mining_group(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "WATCHLIST", lib / "watch.csv")
     got = data.library().set_index("mmsi")
     assert got.loc["412000001", "mining"] and not got.loc["211627240", "mining"]
+    assert not got.loc["412000001", "watchlist"]        # in the group, but never shown as on the watchlist
     assert str(lib / "discovered.csv") in {f for f, _ in data.library_files()}
 
 
@@ -254,9 +255,10 @@ def test_ship_without_a_name_never_passes():
 
 
 def test_parse_drops_more_buoy_brands():
-    page = {"entries": [ev("", 300, mmsi="412000003")]}
-    page["entries"][0]["vessel"]["name"] = "IMULA 1558MTR-B-9"
-    assert discover.parse_events(page, "X") == []
+    for name in ("IMULA 1558MTR-B-9", "NETFISH77-01      9V"):
+        page = {"entries": [ev("", 300, mmsi="412000003")]}
+        page["entries"][0]["vessel"]["name"] = name
+        assert discover.parse_events(page, "X") == []
 
 
 def test_post_retries_a_dropped_connection_and_a_read_timeout(monkeypatch):
@@ -287,3 +289,16 @@ def test_busy_shipping_box_is_not_swept():
 def test_mmsi_without_a_country_code_counts_as_no_mmsi():
     page = {"entries": [ev("other_non_fishing", 300, mmsi=m) for m in ("100000002", "900000009", "770000001")]}
     assert [r["mmsi"] for r in discover.parse_events(page, "X")] == ["", "", "770000001"]
+
+
+def test_garbled_name_counts_as_no_name():
+    for name, ok in (("SCN)F/IE*L`W0@$A62A3", False), ("HZ#W=F_@A@.97L0?Z***", False),
+                     ("ANGELES ALVARINO@@:", True), ("C/S RENE DESCARTES", True)):
+        df = events_for("412000001", "other_non_fishing", stops=12, hours_each=30, areas=["A", "B", "C"])
+        df["name"] = name
+        assert discover.score_ships(df).iloc[0]["passes"] == ok, name
+
+
+def test_why_says_one_stop_not_one_stops():
+    r = discover.score_ships(events_for("412000001", "seismic_vessel", stops=1, hours_each=30, areas=["A"])).iloc[0]
+    assert r["why"].startswith("1 stop (")
