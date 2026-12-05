@@ -302,3 +302,13 @@ def test_garbled_name_counts_as_no_name():
 def test_why_says_one_stop_not_one_stops():
     r = discover.score_ships(events_for("412000001", "seismic_vessel", stops=1, hours_each=30, areas=["A"])).iloc[0]
     assert r["why"].startswith("1 stop (")
+
+
+def test_sunday_workflow_commits_everything_discover_writes():
+    from pathlib import Path
+    text = (Path(discover.HERE) / ".github" / "workflows" / "discover_weekly.yml").read_text()
+    sweep = text[text.index("  sweep:"):text.index("  console:")]
+    for path in ("library/discovered.csv", "library/vessels.csv", "library/gfw_status.json", "library/tracks",
+                 "library/gfw_vessel_info.csv", "library/gfw_events.csv"):
+        assert path in sweep, path
+    assert "python discover.py" in sweep and "GFW_TOKEN" in sweep
