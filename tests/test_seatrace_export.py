@@ -365,3 +365,28 @@ def test_discovery_extras_without_a_sweep(tmp_path, monkeypatch):
     monkeypatch.setattr(data, "LIBRARY", tmp_path)
     x = sx.discovery_extras({"vessels": []})
     assert x["discovered"] == {} and x["discovery"]["sweepDate"] is None and x["discovery"]["added"] == 0
+
+
+def test_watch_flag_is_the_watchlist_not_the_mining_group(blob):
+    import discover
+    added = set(discover.added_mmsis(data.LIBRARY))
+    on_list = set(data.watchlist_mmsi(data.WATCHLIST.stat().st_mtime if data.WATCHLIST.exists() else 0.0))
+    for v in blob["vessels"]:
+        m = str(v["mmsi"])
+        if m in added and m not in on_list:
+            assert not v["watch"], v["name"]
+        if m in on_list:
+            assert v["watch"], v["name"]
+
+
+def test_closest_misses_leave_out_gear_and_unnamed_ships(tmp_path, monkeypatch):
+    lib = _disc(tmp_path, [
+        {"mmsi": "100000002", "status": "passed", "name": "D10", "why": "fishing gear (net buoy or no valid MMSI); 51 stops", "score": "0.65"},
+        {"mmsi": "660549991", "status": "passed", "name": "", "why": "16 stops", "score": "0.61"},
+        {"mmsi": "", "status": "passed", "name": "NO MMSI SHIP", "why": "no MMSI; 9 stops", "score": "0.6"},
+        {"mmsi": "530928981", "status": "passed", "name": "SCN)F/IE*L`W0@$A62A3", "why": "no usable name; 8 stops", "score": "0.55"},
+        {"mmsi": "355000004", "status": "passed", "name": "RUI WEI", "flag": "STP", "gfw_type": "tanker", "why": "18 stops", "score": "0.2"}])
+    monkeypatch.setattr(data, "LIBRARY", lib)
+    monkeypatch.setattr(sx, "_watchlist", lambda: set())
+    top = sx.discovery_extras({"vessels": []})["discovery"]["passedTop"]
+    assert [t["name"] for t in top] == ["Rui Wei"]

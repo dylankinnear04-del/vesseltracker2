@@ -287,14 +287,15 @@ def default_station_settings() -> dict:
 
 
 def library() -> pd.DataFrame:
-    """The catalog with kind of ship, flag ("Unknown" when blank) and the mining watchlist marked."""
+    """The catalog with kind of ship, flag ("Unknown" when blank), the mining group (watchlist and discovered ships)
+    and the watchlist itself marked."""
     lib = load_library(library_files())
     if not len(lib):
         return lib
-    mining = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0) | frozenset(
-        discover.added_mmsis(LIBRARY))                    # ships the area sweep found in mining areas
+    watch = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0)
+    mining = watch | frozenset(discover.added_mmsis(LIBRARY))     # + ships the area sweep found in mining areas
     return lib.assign(kind=lib["ship_type"].map(ship_kind), flag=lib["flag"].replace("", "Unknown"),
-                      mining=lib["mmsi"].isin(mining))
+                      mining=lib["mmsi"].isin(mining), watchlist=lib["mmsi"].isin(watch))
 
 
 def last_updated(lib: pd.DataFrame) -> datetime.date | None:

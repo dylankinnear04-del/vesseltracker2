@@ -16,8 +16,9 @@ def lib():
 def test_select_ships_mining_matches_watchlist(lib):
     mining = data.select_ships(lib, "mining")
     watch = data.watchlist_mmsi(data.WATCHLIST.stat().st_mtime)
+    import discover
     assert len(mining) > 0
-    assert set(mining["mmsi"]) <= set(watch)
+    assert set(mining["mmsi"]) <= set(watch) | set(discover.added_mmsis(data.LIBRARY))   # + ships the sweep found
     assert "412018330" in set(mining["mmsi"])          # Xue Long
     assert mining["has_data"].all()
 

@@ -222,6 +222,8 @@ def discovery_extras(blob: dict) -> dict:
                       "why": r["why"], "score": _r(pd.to_numeric(r["score"], errors="coerce"), 2),
                       "areas": [a for a in r["areas"].split(";") if a]}
     passed = d[d["status"] == "passed"].assign(_s=pd.to_numeric(d["score"], errors="coerce")).sort_values("_s", ascending=False)
+    passed = passed[passed["mmsi"].str.fullmatch(r"\d{9}") & passed["name"].map(discover._named)
+                    & ~passed["why"].str.startswith(("fishing gear", "no usable name", "no MMSI"))]   # leads only
     top = [{"name": (r["name"] or r["mmsi"] or "unnamed").title(), "flag": r["flag"], "gfwType": r["gfw_type"],
             "score": _r(r["_s"], 2), "why": r["why"]} for _, r in passed.head(25).iterrows()]
     return {"discovered": found,
@@ -369,7 +371,7 @@ def build_blob(res: dict, lib: pd.DataFrame, isa_features: list | None, station:
                         "mmsi": int(mmsi) if mmsi.isdigit() else mmsi,
                         "imo": int(row["imo"]) if row is not None and str(row.get("imo", "")).isdigit() else None,
                         "callsign": row.get("callsign", "") if row is not None else "", "cls": cls,
-                        "watch": bool(row is not None and row.get("mining")), "calls": calls, "gaps": gaps, "home": home,
+                        "watch": bool(row is not None and row.get("watchlist")), "calls": calls, "gaps": gaps, "home": home,
                         "enc": encode_track(thinned, t0), "n_raw": len(tr), "gfw": gfw})
 
     # --- events ---------------------------------------------------------------------------------
@@ -736,7 +738,7 @@ def survey_detector_extras(blob: dict, res: dict, lib: pd.DataFrame, vid: dict, 
                 "color": resource_context.CATEGORY_COLORS.get(r["category"], "#a1b5c3")} for _, r in regs.iterrows()] if len(regs) else []
     tracked = {str(v["mmsi"]) for v in blob["vessels"]}
     no_data = lib[(~lib["has_data"]) & ~lib["ship_type"].str.lower().str.startswith("demo")] if len(lib) else lib
-    watch = [{"name": r["name"], "country": r["flag"], "mmsi": r["mmsi"], "type": r["ship_type"], "mining": bool(r["mining"])}
+    watch = [{"name": r["name"], "country": r["flag"], "mmsi": r["mmsi"], "type": r["ship_type"], "mining": bool(r.get("watchlist", r["mining"]))}
              for _, r in no_data.iterrows() if str(r["mmsi"]) not in tracked]
     v = view or {}
     return {"ports": ports, "routes": routes, "target": target, "pred": pred, "regions": regions, "watchNoData": watch,
