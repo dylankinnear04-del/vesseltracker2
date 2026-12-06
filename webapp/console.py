@@ -44,9 +44,9 @@ def track_notice(newest: datetime.date | None, status_file: Path = GFW_STATUS,
                     f"near-shore positions come from aisstream.io (ship data to {when}). Ships far offshore are "
                     f"not seen until GFW is back")
         return (f"Ship tracks last updated {when}: Global Fishing Watch's track service has been unavailable "
-                f"since {since:%-d %b}. Registry and events still update weekly; tracks resume when GFW is back")
+                f"since {since:%-d %b}. Registry and events still update daily; tracks resume when GFW is back")
     if newest and ((today or datetime.date.today()) - newest).days > STALE_DAYS:
-        return f"Ship data last updated {when}: the weekly update may be late"
+        return f"Ship data last updated {when}: the daily update may be late"
     return None
 
 
