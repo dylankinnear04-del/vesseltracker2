@@ -41,6 +41,7 @@
     '.stx-ent .ships{display:none;margin-top:6px;gap:3px}.stx-ent.open .ships{display:grid}.stx-ent .ships button{all:unset;cursor:pointer;color:var(--accent);font-size:12px}' +
     '.stx-ent .nums{font-family:var(--f-mono);font-size:11px;color:var(--ink-2)}' +
     '.cbtag{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:2px;background:#2ec4d633;color:#8fe6f0;font:600 9.5px var(--f-mono);letter-spacing:.05em;cursor:help;margin-left:4px}' +
+    '.newtag{display:inline-block;padding:0 4px;border-radius:2px;background:#9aa7b433;color:#c5d0da;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}.newtag.is-new{background:#7CFC9A33;color:#9dffb4}' +
     '.cbbadge{display:inline-block;padding:0 4px;border-radius:2px;background:#2ec4d633;color:#8fe6f0;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}' +
     '.stx-overview .stx-ovrow{margin:3px 0 0;font-size:12px}.stx-overview .ptag{display:inline-block}' +
     '.sftag{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:2px;background:#8d6e6333;color:#d7b9a8;font:600 9.5px var(--f-mono);letter-spacing:.05em;cursor:help}';
@@ -295,6 +296,11 @@
     var mlist = Object.keys(mins).sort(function (a, b) { return (mins[b] ? 1 : 0) - (mins[a] ? 1 : 0) || a.localeCompare(b); });
     out += '<div><span class="lab">Areas worked</span>' + (v.events.length ? ['P1', 'P2', 'P3', 'P4'].filter(function (t) { return tiers[t]; }).map(function (t) { return '<span class="ptag ' + t + '">' + t + '</span> ' + tiers[t]; }).join(' · ') +
       (mlist.length ? '<br><span class="src">Minerals: ' + mlist.map(function (m) { return esc(m) + (mins[m] ? ' (critical)' : ''); }).join(', ') + '</span>' : '') : '<span class="src">No detections</span>') + '</div>';
+    /* discovered by the weekly area sweep (discover.py) */
+    var dx = A.disc && A.disc(v);
+    if (dx) out += '<div data-discovered="' + v.id + '"><span class="lab">' + (dx.status === 'active' ? 'Active in mining areas' : 'Discovered') + '</span>' +
+      (A.discNew(dx) ? '<span class="newtag is-new">NEW</span> ' : '') + '<span class="src">' + esc(A.discText(dx)) + ' by the weekly area sweep · score ' + (dx.score === null ? '–' : dx.score.toFixed(2)) + '</span><br>' + esc(dx.why) +
+      '<br><span class="src">Found automatically from where it stopped: a lead to check, not evidence of mining.</span> <button class="link" type="button" data-dismissnew="' + v.id + '">Dismiss</button></div>';
     /* cable watch */
     var aff = (X.cableAffinity || {})[v.id], eps = ((X.cableWatch || {})[v.id] || []).slice().sort(function (a, b) { return b.t0 - a.t0; });
     if (aff || eps.length) {
@@ -309,6 +315,8 @@
   }
   document.addEventListener('click', function (e) {
     var t = e.target, g = t && t.getAttribute && t.getAttribute('data-cwgo');
+    var dn = t && t.getAttribute && t.getAttribute('data-dismissnew');
+    if (dn) { A.dismissNew(dn); var row = t.closest('[data-discovered]'); if (row) row.remove(); A.renderFleet(); A.toast('Badge dismissed in this browser'); return; }
     if (g) { var p = g.split(','); S.layers.cablewatch = true; A.renderLayers(); applyLayers(); map.setView([+p[0], +p[1]], 8); }
   });
 

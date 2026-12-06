@@ -1,6 +1,6 @@
 # Ship discovery: finding new ships in mining areas
 
-Date: 2026-12-03. Status: draft for approval.
+Date: 2026-12-03. Status: approved; built. Final numbers from the first real sweep are in "As built" at the end.
 
 ## Intent
 
@@ -186,3 +186,27 @@ FLEET  [New ships 14]  Has detections  Mining watchlist  Cable watch
 - The precise wording of badges and reasons, following the site's existing tone.
 - Whether discovered ships appear on the map before the first enrich step has given them positions
   (they should not show as "no data" ships in the fleet list).
+
+## As built (after the first real sweep, 2026-12-03)
+
+The first sweep (28 of 30 areas; the other two re-swept the next day) found 5,729 ships and put 345 above the
+bar. About half were fishing-net buoys and the rest included many fishing-support, tanker and carrier ships GFW's
+event feed types as `other_non_fishing`. Changes, all constants at the top of `discover.py`:
+
+- **Buoy names dropped** (`GEAR_NAME`): names with `%`, `NET`, `BUOY`, `IMULA`, `WANGBIAO`, or only digits.
+- **Unknown type weight 0.6 -> 0.4** (`""`, `unknown`, `insufficient_data`); `fishing` 0.25.
+- **A ship without a name is never added.**
+- **GFW identity check** for ships above the bar that we do not already follow: GFW's vessel search
+  (registry and classifier ship and gear types). A ship it also calls a tanker, carrier, cargo, bunker or
+  fishing ship (any fishing gear) is scored with that weight (0.25). One 45 s try per ship and at most 30 min per
+  run (`ID_BUDGET_S`); a ship not checked waits as `passed` ("not checked yet") for next week.
+- **Okinawa Trough is not swept** (`SKIP_AREAS`): the box covers East China Sea anchorages, 44,000 events and
+  5+ hours of paging, with 300+ oil-and-gas and fishing ships above the bar. GFW's `vesselTypes` filter returns
+  nothing for seismic or research ships, so it cannot be trimmed on GFW's side. 29 areas are swept.
+- **Own weekly workflow** (`.github/workflows/discover_weekly.yml`, Sundays 05:00 UTC, 300 min) instead of a
+  step in the Monday job: the sweep takes about 2 hours. It has its own queue, so it never holds up the daily
+  live-AIS merge, then rebuilds the console data. The Monday job keeps its 90 min limit and pulls the discovered
+  ships' tracks and events as library ships.
+- Requests that drop or time out while reading are retried (4 tries).
+
+Unchanged: score = type weight x activity, bar 0.35, at least 24 h and 2 stops, cap 150, NEW for 30 days.

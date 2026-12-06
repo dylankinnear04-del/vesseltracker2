@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import discover
 import intel
 import models
 import stationkeeping
@@ -190,7 +191,7 @@ def _zip_folder(folder: Path, extra: dict) -> bytes:
 def library_files() -> tuple:
     """(file, modified time) for the catalog, every track and the GFW registry/events: the library's cache key."""
     files = ([LIBRARY / "vessels.csv"] + sorted((LIBRARY / "tracks").glob("*"))
-             + [LIBRARY / "gfw_vessel_info.csv", LIBRARY / "gfw_events.csv"])
+             + [LIBRARY / "gfw_vessel_info.csv", LIBRARY / "gfw_events.csv", LIBRARY / "discovered.csv"])
     return tuple((str(f), f.stat().st_mtime) for f in files if f.is_file())
 
 
@@ -286,13 +287,15 @@ def default_station_settings() -> dict:
 
 
 def library() -> pd.DataFrame:
-    """The catalog with kind of ship, flag ("Unknown" when blank) and the mining watchlist marked."""
+    """The catalog with kind of ship, flag ("Unknown" when blank), the mining group (watchlist and discovered ships)
+    and the watchlist itself marked."""
     lib = load_library(library_files())
     if not len(lib):
         return lib
-    mining = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0)
+    watch = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0)
+    mining = watch | frozenset(discover.added_mmsis(LIBRARY))     # + ships the area sweep found in mining areas
     return lib.assign(kind=lib["ship_type"].map(ship_kind), flag=lib["flag"].replace("", "Unknown"),
-                      mining=lib["mmsi"].isin(mining))
+                      mining=lib["mmsi"].isin(mining), watchlist=lib["mmsi"].isin(watch))
 
 
 def last_updated(lib: pd.DataFrame) -> datetime.date | None:
@@ -649,7 +652,7 @@ PREBUILT = HERE / "prebuilt"
 _STAMP_CODE = ["survey_pattern_detector.py", "intel.py", "stationkeeping.py", "track_events.py", "port_intel.py",
                "resource_context.py", "geo_lookup.py", "isa_contracts.py", "webapp/data.py", "webapp/seatrace_export.py",
                "benchmarks/regression_results.json", "supply_chain.py", "library/screening_list.csv.gz",
-               "library/screening_list.json", "cables.py"]
+               "library/screening_list.json", "cables.py", "discover.py"]
 
 
 def stamp_inputs() -> list[Path]:
