@@ -606,6 +606,9 @@ COUNTRY_ALIASES = {
     "micronesia": "Federated States of Micronesia", "saint helena": "Saint Helena, Ascension, and Tristan da Cunha",
     "saint vincent and the grenadines": "Saint Vincent and the Grenadines (Windward Islands)",
     "united states virgin islands": "U.S. Virgin Islands", "curacao / sint maarten / bonaire": "Curacao",
+    "nam": "Namibia", "mar": "Morocco", "gib": "Gibraltar", "vut": "Vanuatu", "blz": "Belize",
+    "fsm": "Federated States of Micronesia", "vct": "Saint Vincent and the Grenadines (Windward Islands)",
+    "cok": "Cook Islands", "bahamas": "The Bahamas",
 }
 
 # ports a ship of that flag counts as "home": territories with their own flag

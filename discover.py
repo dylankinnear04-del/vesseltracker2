@@ -304,7 +304,7 @@ def update_library(scores: pd.DataFrame, library: Path, today: dt.date) -> dict:
     """Record this sweep in discovered.csv and add the best new ships (up to CAP discovered in all) to vessels.csv.
     Statuses: added (in the library because of the sweep), known (already in the library), passed. Rows are
     never removed, and a ship once added or known stays so."""
-    from gfw_fetch import FLAG_NAMES
+    from gfw_fetch import flag_name
     day = today.isoformat()
     old = discovered(library)
     key = lambda r: r["mmsi"] or "vid:" + r["vessel_id"]           # noqa: E731
@@ -339,7 +339,7 @@ def update_library(scores: pd.DataFrame, library: Path, today: dt.date) -> dict:
             if name.lower() in set(cat["name"].str.lower()):
                 name = f"{name} ({s['flag']})"
             cat.loc[len(cat)] = {**{c: "" for c in cat.columns}, "name": name,
-                                 "flag": FLAG_NAMES.get(s["flag"].upper(), s["flag"]), "mmsi": s["mmsi"],
+                                 "flag": flag_name(s["flag"], s["mmsi"]), "mmsi": s["mmsi"],
                                  "ship_type": _ship_type(s["gfw_type"]),
                                  "notes": f"Discovered {day} by the area sweep: {s['why']}.",
                                  "source": "Identity and events: Global Fishing Watch (area sweep)",

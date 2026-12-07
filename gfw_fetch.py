@@ -88,6 +88,17 @@ FLAG_NAMES = {"CHN": "China", "USA": "United States", "JPN": "Japan", "KOR": "So
               "MLT": "Malta", "BHS": "The Bahamas", "SGP": "Singapore", "TWN": "Taiwan",
               "KNA": "Saint Kitts and Nevis", "NLD": "Netherlands", "BEL": "Belgium", "NRU": "Nauru",
               "TON": "Tonga", "KIR": "Kiribati", "JAM": "Jamaica", "BRA": "Brazil", "POL": "Poland"}
+def flag_name(code: str, mmsi: str = "") -> str:
+    """Country name, as the port list spells it, for a GFW flag code (ISO3); from the MMSI's country code when
+    there is no flag. The library stores flags this way so a ship's home-country ports can be found."""
+    import port_intel
+    code = str(code or "").strip()
+    name = port_intel.normalize_country(FLAG_NAMES.get(code.upper(), code)) if code else ""
+    if not name and mmsi:
+        name = port_intel.normalize_country(port_intel.flag_from_mmsi(mmsi))
+    return name or code
+
+
 GFW_TYPES = {"seismic vessel": "seismic_vessel", "other": "other_non_fishing", "cargo": "cargo",
              "passenger": "passenger", "carrier": "carrier", "bunker": "bunker", "support": "support",
              "fishing": "fishing", "gear": "gear"}
@@ -286,7 +297,7 @@ def save(df: pd.DataFrame, names: dict | None = None) -> tuple[int, int]:
         g = g.sort_values("Timestamp")
         info, listed = g.iloc[-1], (names or {}).get(mmsi, {})
         flag3 = (listed.get("flag3") or str(info.get("flag") or "")).upper()
-        flag = FLAG_NAMES.get(flag3, flag3)
+        flag = flag_name(flag3, mmsi)
         track = pd.DataFrame({
             "Timestamp": g["Timestamp"].dt.strftime("%Y-%m-%d %H:%M:%S"), "Latitude": g["lat"],
             "Longitude": g["lon"], "Speed": g["speed"].round(2) if "speed" in g else "",

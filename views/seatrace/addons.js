@@ -10,6 +10,10 @@
   if (!A) return;
   var E = A.E, D = A.D, V = A.V, S = A.S, map = A.map, esc = A.esc, X = E.EXTRAS || {};
   var $ = function (id) { return document.getElementById(id); };
+  /* credit line on the map (GFW's licence asks for it where its data is shown; layers add their own, e.g. GEBCO) */
+  L.control.attribution({ position: 'bottomright', prefix: false })
+    .addAttribution('Ship data: <a href="https://globalfishingwatch.org" target="_blank" rel="noopener">Powered by Global Fishing Watch</a> · aisstream.io')
+    .addTo(map);
   var CAT = { home: '#5cc8ff', 'home-ree': '#a585ff', ree: '#a585ff', near: '#748797' };
   var OFFS = [-360, 0, 360];
 

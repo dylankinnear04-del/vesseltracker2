@@ -37,3 +37,12 @@ def test_console_files_reread_after_a_change(tmp_path, monkeypatch):
     st = ui.stat()
     os.utime(ui, (st.st_atime, st.st_mtime + 5))
     assert "MARKER-NEW" in console.assemble('{"events":[],"vessels":[]}')
+
+
+def test_console_credits_global_fishing_watch_on_the_map_and_method_sheet():
+    """GFW's licence (CC BY-NC 4.0) asks for 'Powered by Global Fishing Watch' where its data is shown."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent / "views" / "seatrace"
+    addons, ui = (root / "addons.js").read_text(), (root / "ui.js").read_text()
+    assert "L.control.attribution(" in addons and "Powered by Global Fishing Watch" in addons
+    assert "Powered by Global Fishing Watch" in ui

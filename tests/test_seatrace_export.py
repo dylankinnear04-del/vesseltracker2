@@ -390,3 +390,13 @@ def test_closest_misses_leave_out_gear_and_unnamed_ships(tmp_path, monkeypatch):
     monkeypatch.setattr(sx, "_watchlist", lambda: set())
     top = sx.discovery_extras({"vessels": []})["discovery"]["passedTop"]
     assert [t["name"] for t in top] == ["Rui Wei"]
+
+
+def test_every_library_country_has_its_own_flag_code():
+    """A country without a code shows as XX, and the fleet list lumps all XX ships under one country."""
+    import pandas as pd
+    from webapp import seatrace_export as se
+    lib = pd.read_csv(se.data.HERE / "library" / "vessels.csv", dtype=str).fillna("")
+    missing = sorted({f for f in lib["flag"] if f and f not in se.ISO2})
+    assert not missing, missing
+    assert len(set(se.ISO2.values())) == len(se.ISO2)       # one code per country

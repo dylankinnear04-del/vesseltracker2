@@ -312,3 +312,24 @@ def test_sunday_workflow_commits_everything_discover_writes():
                  "library/gfw_vessel_info.csv", "library/gfw_events.csv"):
         assert path in sweep, path
     assert "python discover.py" in sweep and "GFW_TOKEN" in sweep
+
+
+def test_flag_codes_become_port_list_country_names():
+    import gfw_fetch
+    assert gfw_fetch.flag_name("IDN") == "Indonesia"
+    assert gfw_fetch.flag_name("nam") == "Namibia"
+    assert gfw_fetch.flag_name("MAR") == "Morocco"
+    assert gfw_fetch.flag_name("VCT") == "Saint Vincent and the Grenadines (Windward Islands)"
+    assert gfw_fetch.flag_name("", "636020927") == "Liberia"        # no flag code: the MMSI's country
+    assert gfw_fetch.flag_name("CHN") == "China"
+    assert gfw_fetch.flag_name("", "") == ""
+
+
+def test_library_flags_are_port_list_country_names():
+    """Home-country ports are found by comparing the flag with the port list's country names."""
+    from pathlib import Path
+    import port_intel
+    lib = pd.read_csv(Path(__file__).resolve().parent.parent / "library" / "vessels.csv", dtype=str).fillna("")
+    names = set(port_intel.port_countries())
+    odd = sorted({f for f in lib["flag"] if f and f not in names})
+    assert not odd, odd

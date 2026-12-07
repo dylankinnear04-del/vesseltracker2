@@ -20,9 +20,10 @@ FLAG_CODES = {"China": "CN", "France": "FR", "Japan": "JP", "United States": "US
               "Singapore": "SG", "Hong Kong": "HK", "Panama": "PA", "Liberia": "LR"}
 CREDITS = (
     "Ship tracks, registry and events: Powered by Global Fishing Watch (CC BY-NC 4.0, non-commercial). "
-    "US reference tracks: NOAA Marine Cadastre. Ports: NGA World Port Index. EEZs: Marine Regions World EEZ v12 "
-    "(CC BY 4.0). Seabed depth: NOAA ETOPO 2022. ISA contract areas: International Seabed Authority, read live, "
-    "not stored. Land: Natural Earth. Interface: SeaTrace, a JMU capstone prototype, adapted.")
+    "Near-shore positions: aisstream.io. US reference tracks: NOAA Marine Cadastre. Ports: NGA World Port Index. "
+    "EEZs: Marine Regions World EEZ v12 (CC BY 4.0). Seabed depth: NOAA ETOPO 2022 and GEBCO. Submarine cables: "
+    "TeleGeography. Screening list: US Consolidated Screening List. ISA contract areas: International Seabed "
+    "Authority, read live, not stored. Land: Natural Earth. Interface: SeaTrace, a JMU capstone prototype, adapted.")
 
 CSS = """<style>
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&display=swap');

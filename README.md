@@ -180,8 +180,8 @@ Data: Powered by Global Fishing Watch (https://globalfishingwatch.org), CC BY-NC
 
 ## Models: try your own detector
 
-Each file in `models/` is one detection model. The app's sidebar has a **Model**
-dropdown to switch between them, and the **Compare models** tab runs
+Each file in `models/` is one detection model. **Analyst ▸ Detection settings** has a
+**Detection model** dropdown to switch between them, and **Analyst ▸ Compare models** runs
 several on the same data side by side. When it knows which vessels really are
 surveying, it also scores each model: precision (how many flagged vessels were
 real surveys) and recall (how many real surveys were found): upload a CSV with
@@ -249,7 +249,7 @@ labelling a few dozen real blocks is the next step to say which is better.
 
 `benchmarks/` has three small synthetic datasets (fake ships, MMSI 999xxxxxx),
 each with a labels file, built by `benchmarks/make_demo_datasets.py`. In
-**Analyst ▸ Validation** pick a benchmark (its labels load automatically) and press
+**Analyst ▸ Compare models** pick a benchmark (its labels load automatically) and press
 **Run comparison**. `benchmarks/demo_comparison.png`
 shows both models on the key ships.
 
