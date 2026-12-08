@@ -26,7 +26,7 @@ d1, d2, d3, d4 = st.columns(4)
 d1.download_button("Everything (ZIP)", r["zip"], "survey_results.zip", "application/zip",
                    help="CSVs and GeoJSON (combined and per layer).")
 xlsx_ready = (r["id"], "xlsx") in st.session_state.get("made_files", {})
-if xlsx_ready or d2.button("Prepare Excel workbook", help="One sheet per table. Large analyses take a while."):
+if xlsx_ready or d2.button("Prepare Excel workbook", help="One sheet per table (positions: the first 1,000 rows; all of them are in the ZIP)."):
     with st.spinner("Writing the Excel workbook..."):
         xlsx = data.on_request(r, "xlsx", lambda: data._excel(T))
     d2.download_button("Excel workbook", xlsx, "survey_results.xlsx",
@@ -62,8 +62,9 @@ for tab, (key, df) in zip(tabs, [(k, T[k]) for k in names] + list(extra.items())
             show = df.drop(columns=["gfw", "station"], errors="ignore").head(SHOW_ROWS).copy()
             text = show.select_dtypes(include=["object", "string"]).columns
             show[text] = show[text].astype(str).replace({"None": "", "nan": ""})
-            if len(df) > SHOW_ROWS:
-                st.caption(f"First {SHOW_ROWS:,} of {len(df):,} rows. The full table is in the ZIP.")
+            total = r.get("totals", {}).get(key, len(df))
+            if total > len(show):
+                st.caption(f"First {len(show):,} of {total:,} rows. The full table is in the ZIP.")
             st.dataframe(show, hide_index=True, width="stretch")
         else:
             st.write("Nothing found.")

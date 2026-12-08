@@ -211,3 +211,17 @@ def test_library_stamp_includes_gfw_files():
     """New GFW registry/events data (weekly enrich) must invalidate the cached console payload too."""
     names = {p.split("/")[-1] for p, _ in data.library_files()}
     assert {"gfw_events.csv", "gfw_vessel_info.csv"} <= names
+
+
+def test_positions_table_kept_short_in_memory(monkeypatch):
+    """All positions can be hundreds of MB: only a preview stays in memory, the full table is in the ZIP."""
+    import zipfile
+    monkeypatch.setattr(data, "POSITION_ROWS", 50)
+    path = data.HERE / "benchmarks" / "demo1_hourly_patrols.csv"
+    res = data._run_analysis((("demo1", ((path.name, path.read_bytes()),)),), data.default_settings())
+    pos = res["tables"]["positions_processed"]
+    total = res["totals"]["positions_processed"]
+    assert len(pos) == 50 and total > 50
+    with zipfile.ZipFile(io.BytesIO(res["zip"])) as z:
+        full = z.read("survey_results/positions_processed.csv").decode()
+    assert len(full.strip().splitlines()) - 1 == total

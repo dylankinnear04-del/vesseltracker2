@@ -16,6 +16,17 @@ def test_tier_boundaries(score, tier):
     assert intel.tier_of(score) == tier
 
 
+def test_priority_missing_boosters_do_not_lower_the_score():
+    """Ships working together and AIS gaps are rare: absent, they leave the score alone; present, they raise it."""
+    base = {"resource": 0.9, "capability": 0.75, "strategic": 0.4, "depth": 1.0, "pattern": 1.0, "recency": 1.0}
+    without = intel.priority_score({**base, "coord": 0.0, "dark": 0.0})
+    assert without == pytest.approx(0.80, abs=0.005) and intel.tier_of(without) == "P1"
+    assert intel.priority_score({**base, "coord": 1.0, "dark": 0.0}) > without
+    assert intel.priority_score({**base, "coord": 1.0, "dark": 1.0}) > intel.priority_score({**base, "coord": 1.0, "dark": 0.0})
+    assert intel.priority_score({k: 1.0 for k in [*base, "coord", "dark"]}) == 1.0
+    assert intel.priority_score({k: 0.0 for k in [*base, "coord", "dark"]}) == 0.0
+
+
 @pytest.mark.parametrize("score,label", [(0.8, "HIGH"), (0.7999, "MODERATE"), (0.6, "MODERATE"), (0.5999, "LOW")])
 def test_conf_label(score, label):
     assert intel.conf_label(score) == label

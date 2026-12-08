@@ -3,7 +3,7 @@ Detections and how much they matter (website spec §11.1).
 
 A detection is a survey area (lawnmower detector) or a station event (stationkeeping.py). For each:
   confidence  how sure the pattern is real (labelled parts, HIGH / MODERATE / LOW)
-  priority    how much it matters: weighted mean of eight factors, tier P1-P4
+  priority    how much it matters: weighted mean of eight factors (two only when present), tier P1-P4
   why         plain-English reasons built from the same facts
 Also per ship: port calls, voyages, AIS gaps and status (track_events.py).
 
@@ -56,6 +56,16 @@ def conf_label(score: float) -> str:
 
 def _weighted(parts) -> float:
     return sum(v * w for v, w in parts) / sum(w for _, w in parts)
+
+
+# rare signals: when present they raise the priority, when absent they are left out of the mean
+# (otherwise their 14% of the weight scored 0 on almost every detection and no detection reached P1)
+BOOSTERS = {"coord", "dark"}
+
+
+def priority_score(values: dict) -> float:
+    """Weighted mean of the FACTORS values (0-1); a booster factor at 0 is left out."""
+    return round(_weighted([(values[k], w) for k, _, w in FACTORS if k not in BOOSTERS or values[k] > 0]), 2)
 
 
 def _km(lat1, lon1, lat2, lon2):
@@ -391,7 +401,7 @@ def build(prepared: dict, tracks: dict, ports: pd.DataFrame, gfw_info, gfw_event
                   "depth": (dep_v, dep_d), "pattern": (pat_v, pat_d), "coord": (co_v, co_d),
                   "dark": (dark_v, dark_d), "recency": (rec_v, rec_d)}
         pri_parts = [(k, lab, round(values[k][0], 3), w, values[k][1]) for k, lab, w in FACTORS]
-        priority = round(_weighted([(v, w) for _, _, v, w, _ in pri_parts]), 2)
+        priority = priority_score({k: v for k, _, v, _, _ in pri_parts})
 
         # always: what it is, whose waters, how deep; then whatever else raises the priority
         lower = lambda s: s[0].lower() + s[1:] if s else s   # noqa: E731

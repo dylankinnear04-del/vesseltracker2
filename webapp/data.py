@@ -36,6 +36,9 @@ LIBRARY = HERE / "library"          # vessels.csv catalog + tracks/ position fil
 UPLOAD_TYPES = ["csv", "txt", "tsv", "xlsx", "xlsm"]
 TABLES = ["vessels", "nearby_ports", "survey_hotspots", "survey_areas", "survey_blocks", "survey_lines",
           "rejected_blocks", "predictions", "positions_processed"]
+# every cleaned position is hundreds of MB for many ships: only a preview is kept in memory,
+# the full table is in the ZIP (and counted in res["totals"])
+POSITION_ROWS = 1000
 
 SETTINGS = {
     "Cleaning": {
@@ -128,12 +131,18 @@ def _run_analysis(groups: tuple, settings: dict, identities: tuple = ()) -> dict
                 identities={(ds, vs): {"mmsi": m, "flag": f, "name": n, "source": how, "imo": imo}
                             for ds, vs, m, f, n, how, imo in identities})
 
-        tables = {}
+        tables, totals = {}, {}
         for key in TABLES:
+            short = key == "positions_processed"
             try:
-                tables[key] = pd.read_csv(out / f"{key}.csv", low_memory=False)
+                tables[key] = pd.read_csv(out / f"{key}.csv", low_memory=False,
+                                          nrows=POSITION_ROWS if short else None)
             except (FileNotFoundError, pd.errors.EmptyDataError):
                 tables[key] = pd.DataFrame()
+            if short:
+                f = out / f"{key}.csv"
+                with open(f, "rb") if f.exists() else io.BytesIO() as fh:
+                    totals[key] = max(sum(1 for _ in fh) - 1, 0)
         maps = {spd.map_filename(r["dataset"], r["vessel"]): {k: r[k] for k in spd.MAP_KEYS}
                 for r in results}
         geojson = json.loads((out / "survey_results.geojson").read_text())
@@ -141,7 +150,7 @@ def _run_analysis(groups: tuple, settings: dict, identities: tuple = ()) -> dict
     del results
     gc.collect()                           # hand the detector's working memory back before the page is built
     return {"notes": notes, "n_rows": n_rows, "tables": tables, "maps": maps,
-            "geojson": geojson, "zip": zip_bytes, "id": uuid.uuid4().hex,
+            "geojson": geojson, "zip": zip_bytes, "id": uuid.uuid4().hex, "totals": totals,
             "seconds": time.perf_counter() - started}
 
 
@@ -164,7 +173,7 @@ def _excel(tables: dict) -> bytes:
     names = {"vessels": "Vessels", "nearby_ports": "Nearby Ports", "survey_hotspots": "Survey Hotspots",
              "survey_areas": "Survey Areas", "survey_blocks": "Survey Blocks", "survey_lines": "Survey Lines",
              "rejected_blocks": "Rejected Patterns", "predictions": "Predictions",
-             "positions_processed": "Positions"}
+             "positions_processed": "Positions (first rows)"}
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as xl:
         for key, sheet in names.items():
