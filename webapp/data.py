@@ -281,7 +281,9 @@ def ship_kind(ship_type: str) -> str:
 # PUBLIC RESULTS (2026-11-09 revamp)
 # ============================================================
 
-GROUPS = {"mining": "Mining ships", "china": "Chinese research", "all": "All ships"}
+# known mining ships (the watchlist) and the candidates the Sunday area sweep found are kept apart
+GROUPS = {"mining": "Known mining ships", "candidates": "Candidate vessels", "china": "Chinese research",
+          "all": "All ships"}
 WINDOWS = {"30d": ("Last 30 days", 30), "6m": ("Last 6 months", 182),
            "1y": ("Last year", 365), "all": ("All data", None)}
 
@@ -296,15 +298,16 @@ def default_station_settings() -> dict:
 
 
 def library() -> pd.DataFrame:
-    """The catalog with kind of ship, flag ("Unknown" when blank), the mining group (watchlist and discovered ships)
-    and the watchlist itself marked."""
+    """The catalog with kind of ship, flag ("Unknown" when blank), the known mining ships (the watchlist) and the
+    candidate vessels (ships the area sweep added, discover.py) marked."""
     lib = load_library(library_files())
     if not len(lib):
         return lib
     watch = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0)
-    mining = watch | frozenset(discover.added_mmsis(LIBRARY))     # + ships the area sweep found in mining areas
+    candidates = frozenset(discover.added_mmsis(LIBRARY)) - watch
     return lib.assign(kind=lib["ship_type"].map(ship_kind), flag=lib["flag"].replace("", "Unknown"),
-                      mining=lib["mmsi"].isin(mining), watchlist=lib["mmsi"].isin(watch))
+                      mining=lib["mmsi"].isin(watch), candidate=lib["mmsi"].isin(candidates),
+                      watchlist=lib["mmsi"].isin(watch))
 
 
 def last_updated(lib: pd.DataFrame) -> datetime.date | None:
@@ -321,6 +324,8 @@ def select_ships(lib: pd.DataFrame, group: str, countries: tuple = ()) -> pd.Dat
     keep = lib["has_data"].astype(bool) & ~lib["ship_type"].str.lower().str.startswith("demo")   # simulated ships stay off public pages
     if group == "mining":
         keep &= lib["mining"]
+    elif group == "candidates":
+        keep &= lib["candidate"]
     elif group == "china":
         keep &= (lib["flag"] == "China") & (lib["kind"] == "Research / survey ship")
     if countries:

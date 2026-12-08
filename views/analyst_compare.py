@@ -11,7 +11,7 @@ ui.page_header("Compare models", "Run several detection models side by side and 
 BENCH = data.HERE / "benchmarks"
 SOURCES = {f"Benchmark: {p.stem.replace('_', ' ')} (with labels)": p for p in sorted(BENCH.glob("*.csv"))
            if not p.stem.endswith("_labels") and (BENCH / f"{p.stem}_labels.csv").exists()}
-OPTIONS = list(SOURCES) + ["Mining ships, last 6 months"] + (["Your uploaded files"] if st.session_state.get("upload_groups") else [])
+OPTIONS = list(SOURCES) + ["Known mining ships, last 6 months"] + (["Your uploaded files"] if st.session_state.get("upload_groups") else [])
 
 st.markdown("### Compare models")
 src = st.selectbox("Data", OPTIONS, key="val-data")

@@ -21,7 +21,7 @@
   var css = document.createElement('style');
   css.textContent =
     '.stx-head{display:flex;align-items:center;gap:6px}.stx-head .seg button{font:500 11.5px var(--f-body)}' +
-    '.stx-sel{background:var(--panel-2);border:1px solid var(--line-2);color:var(--ink);border-radius:6px;height:28px;padding:0 4px;font:500 11.5px var(--f-body);max-width:118px}' +
+    '.stx-sel{background:var(--panel-2);border:1px solid var(--line-2);color:var(--ink);border-radius:6px;height:28px;padding:0 4px;font:500 11.5px var(--f-body);max-width:150px}' +
     'header.top .brand small{display:block;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
     '@media (max-width:1500px){header.top .brand small{display:none}}' +
     '.stx-menu{position:relative}.stx-menu summary{list-style:none;cursor:pointer}.stx-menu summary::-webkit-details-marker{display:none}' +
@@ -302,8 +302,8 @@
       (mlist.length ? '<br><span class="src">Minerals: ' + mlist.map(function (m) { return esc(m) + (mins[m] ? ' (critical)' : ''); }).join(', ') + '</span>' : '') : '<span class="src">No detections</span>') + '</div>';
     /* discovered by the weekly area sweep (discover.py) */
     var dx = A.disc && A.disc(v);
-    if (dx) out += '<div data-discovered="' + v.id + '"><span class="lab">' + (dx.status === 'active' ? 'Active in mining areas' : 'Discovered') + '</span>' +
-      (A.discNew(dx) ? '<span class="newtag is-new">NEW</span> ' : '') + '<span class="src">' + esc(A.discText(dx)) + ' by the weekly area sweep · score ' + (dx.score === null ? '–' : dx.score.toFixed(2)) + '</span><br>' + esc(dx.why) +
+    if (dx) out += '<div data-discovered="' + v.id + '"><span class="lab">' + (dx.status === 'active' ? 'Active in mining areas' : 'Candidate vessel') + '</span>' +
+      (A.discNew(dx) ? '<span class="newtag is-new">RECENT</span> ' : '') + '<span class="src">' + esc(A.discText(dx)) + ' by the weekly area sweep · score ' + (dx.score === null ? '–' : dx.score.toFixed(2)) + '</span><br>' + esc(dx.why) +
       '<br><span class="src">Found automatically from where it stopped: a lead to check, not evidence of mining.</span> <button class="link" type="button" data-dismissnew="' + v.id + '">Dismiss</button></div>';
     /* cable watch */
     var aff = (X.cableAffinity || {})[v.id], eps = ((X.cableWatch || {})[v.id] || []).slice().sort(function (a, b) { return b.t0 - a.t0; });

@@ -228,7 +228,7 @@ def _watchlist() -> set:
 
 def discovery_extras(blob: dict) -> dict:
     """Ships the area sweep found (discover.py): extras.discovered per vessel id (discovered = added by the
-    sweep; active = already followed, not on the watchlist, and seen working in mining areas), and
+    sweep; active = already followed and seen working in mining areas; watchlist ships are left out), and
     extras.discovery, the last sweep's summary with the best passed-over ships."""
     import discover
     d = discover.discovered(data.LIBRARY)
@@ -241,7 +241,7 @@ def discovery_extras(blob: dict) -> dict:
     found = {}
     for _, r in d.iterrows():
         vid = by_mmsi.get(r["mmsi"])
-        if vid is None or r["status"] not in ("added", "known") or (r["status"] == "known" and r["mmsi"] in watch):
+        if vid is None or r["status"] not in ("added", "known") or r["mmsi"] in watch:   # watchlist ships are never candidates
             continue
         found[vid] = {"status": "discovered" if r["status"] == "added" else "active", "firstSeen": r["first_seen"],
                       "why": r["why"], "score": _r(pd.to_numeric(r["score"], errors="coerce"), 2),

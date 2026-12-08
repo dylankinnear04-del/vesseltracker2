@@ -368,14 +368,16 @@ anchorages.
 - A ship scoring at least 0.35, with a name, 24 h or more and at least 2 stops is checked
   against its GFW identity record; if GFW also calls it a tanker, carrier, cargo or fishing
   ship it is scored as one. The rest are **added to the library automatically** (at most 150),
-  with a year of GFW registry details and events, and join the Mining ships group.
+  with a year of GFW registry details and events, as **candidate vessels**.
 - Nothing is ever removed. `library/discovered.csv` lists every ship seen, `added`, `known`
   (already followed) or `passed` (below the bar, with the reason).
 
-On the site, discovered ships carry a NEW tag for 30 days (then FOUND), library ships the
-sweep saw working there carry ACTIVE, and the fleet's **New ships** filter lists them. The
+On the site, candidate vessels have their own ship group, **Candidate vessels**, kept apart
+from **Known mining ships** (the watchlist). They carry a RECENT tag for 30 days (then
+CANDIDATE), library ships the sweep saw working there carry ACTIVE, and in All ships the
+fleet's **Candidate vessels** filter lists them. The
 ship card says why each was found and has a Dismiss button (this browser only). Validation
-section 2c shows the counts and the closest misses. A discovered ship is a lead found
+section 2c shows the counts and the closest misses. A candidate vessel is a lead found
 automatically, not a finding. While GFW tracks are paused they have stations from events
 but no survey lines.
 

@@ -350,13 +350,15 @@ def test_discovery_extras_marks_discovered_and_active_but_not_watchlist(tmp_path
         {"mmsi": "412000001", "status": "added", "first_seen": "2026-12-07", "why": "12 stops", "score": "0.8", "areas": "CCZ;X"},
         {"mmsi": "211627240", "status": "known", "first_seen": "2026-12-07", "why": "5 stops", "score": "0.5", "areas": "CCZ"},
         {"mmsi": "563000003", "status": "known", "first_seen": "2026-12-07", "why": "w", "score": "0.5", "areas": "CCZ"},
+        {"mmsi": "518998507", "status": "added", "first_seen": "2026-12-04", "why": "w", "score": "0.9", "areas": "COOK"},
         {"mmsi": "355000004", "status": "passed", "name": "TANKER", "flag": "PAN", "gfw_type": "bunker", "why": "p", "score": "0.2"}])
     monkeypatch.setattr(data, "LIBRARY", lib)
-    monkeypatch.setattr(sx, "_watchlist", lambda: {"563000003"})
-    blob = {"vessels": [{"id": "a", "mmsi": "412000001"}, {"id": "b", "mmsi": "211627240"}, {"id": "c", "mmsi": "563000003"}]}
+    monkeypatch.setattr(sx, "_watchlist", lambda: {"563000003", "518998507"})
+    blob = {"vessels": [{"id": "a", "mmsi": "412000001"}, {"id": "b", "mmsi": "211627240"}, {"id": "c", "mmsi": "563000003"},
+                        {"id": "d", "mmsi": "518998507"}]}   # d: added by the sweep, later put on the watchlist
     x = sx.discovery_extras(blob)
     assert x["discovered"]["a"]["status"] == "discovered" and x["discovered"]["a"]["areas"] == ["CCZ", "X"]
-    assert x["discovered"]["b"]["status"] == "active" and "c" not in x["discovered"]
+    assert x["discovered"]["b"]["status"] == "active" and "c" not in x["discovered"] and "d" not in x["discovered"]
     assert x["discovery"]["swept"] == 30 and x["discovery"]["sweepDate"] == "2026-12-07"
     assert x["discovery"]["passedTop"][0]["name"] == "Tanker"
 

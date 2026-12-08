@@ -170,15 +170,24 @@ def _lib_with_discovered(tmp_path):
     return lib
 
 
-def test_discovered_ships_join_the_mining_group(tmp_path, monkeypatch):
+def test_discovered_ships_are_candidates_kept_apart_from_known_mining_ships(tmp_path, monkeypatch):
     from webapp import data
     lib = _lib_with_discovered(tmp_path)
+    cat = pd.read_csv(lib / "vessels.csv", dtype=str)
+    cat.loc[len(cat)] = {**{c: "" for c in cat.columns}, "name": "Watch Ship", "mmsi": "563000003"}
+    cat.to_csv(lib / "vessels.csv", index=False)
     monkeypatch.setattr(data, "LIBRARY", lib)
     monkeypatch.setattr(data, "WATCHLIST", lib / "watch.csv")
     got = data.library().set_index("mmsi")
-    assert got.loc["412000001", "mining"] and not got.loc["211627240", "mining"]
-    assert not got.loc["412000001", "watchlist"]        # in the group, but never shown as on the watchlist
+    assert got.loc["412000001", "candidate"] and not got.loc["412000001", "mining"]
+    assert got.loc["563000003", "mining"] and not got.loc["563000003", "candidate"]
+    assert not got.loc["211627240", "mining"] and not got.loc["211627240", "candidate"]
+    assert not got.loc["412000001", "watchlist"]        # never shown as on the watchlist
     assert str(lib / "discovered.csv") in {f for f, _ in data.library_files()}
+    lib_df = data.library().assign(has_data=True)
+    assert set(data.select_ships(lib_df, "candidates")["mmsi"]) == {"412000001"}
+    assert set(data.select_ships(lib_df, "mining")["mmsi"]) == {"563000003"}
+    assert data.GROUPS["candidates"] == "Candidate vessels" and list(data.GROUPS)[:2] == ["mining", "candidates"]
 
 
 def test_followed_mmsis_puts_watchlist_then_discovered_first(tmp_path, monkeypatch):
