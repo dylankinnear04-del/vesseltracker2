@@ -100,6 +100,8 @@ var ENGINE = (function () {
   };
   function comp(key, label, v, w, detail) { return { key: key, label: label, v: clamp(v), w: w, detail: detail }; }
   function scoreOf(c) { var sw = c.reduce(function (s, x) { return s + x.w; }, 0); return c.reduce(function (s, x) { return s + x.v * x.w; }, 0) / sw; }
+  /* Survey Detector: priority as intel.priority_score: the rare factors (multi-vessel activity, AIS gaps) count only when present */
+  function priScoreOf(c) { return scoreOf(c.filter(function (x) { return (x.key !== 'coord' && x.key !== 'dark') || x.v > 0; })); }
   function confLabel(s) { return s >= 0.8 ? 'HIGH' : s >= 0.6 ? 'MODERATE' : 'LOW'; }
   function tierOf(s) { return s >= 0.7 ? 'P1' : s >= 0.5 ? 'P2' : s >= 0.35 ? 'P3' : 'P4'; }
 
@@ -228,7 +230,7 @@ var ENGINE = (function () {
         comp('dark', 'AIS gaps', fDark, 0.06, darkD),
         comp('recency', 'Recency', fRec, 0.06, recD)
       ];
-      e.priScore = Math.round(scoreOf(e.pri) * 100) / 100; e.tier = tierOf(e.priScore);
+      e.priScore = Math.round(priScoreOf(e.pri) * 100) / 100; e.tier = tierOf(e.priScore);
       e.status = e.active ? 'ACTIVE' : 'COMPLETED';
       e.anchorage = !!(e.S && e.depth !== null && e.depth > -200 && e.S.portKm < 150);
       e.why = explain(e, v, byId);

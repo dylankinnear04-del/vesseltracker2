@@ -46,3 +46,29 @@ def test_console_credits_global_fishing_watch_on_the_map_and_method_sheet():
     addons, ui = (root / "addons.js").read_text(), (root / "ui.js").read_text()
     assert "L.control.attribution(" in addons and "Powered by Global Fishing Watch" in addons
     assert "Powered by Global Fishing Watch" in ui
+
+
+def test_console_priority_leaves_out_absent_boosters_like_intel():
+    """The console engine scores priority itself: it must follow intel.priority_score (boosters only when present)."""
+    import json
+    import re
+    import shutil
+    import subprocess
+    from pathlib import Path
+    import pytest
+    import intel
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = (Path(__file__).resolve().parent.parent / "views" / "seatrace" / "engine.js").read_text()
+    fn = re.search(r"^  function priScoreOf\(c\) \{.*\}$", src, re.M)
+    assert fn, "engine.js has no priScoreOf"
+    assert "e.priScore = Math.round(priScoreOf(e.pri) * 100) / 100" in src
+    vals = {"resource": 0.9, "capability": 0.75, "strategic": 0.4, "depth": 1.0, "pattern": 1.0,
+            "coord": 0.0, "dark": 0.0, "recency": 1.0}
+    cases = [vals, {**vals, "coord": 1.0}, {**vals, "dark": 1.0, "coord": 1.0}]
+    comps = [[{"key": k, "v": c[k], "w": w} for k, _, w in intel.FACTORS] for c in cases]
+    helper = re.search(r"^  function scoreOf\(c\) \{.*\}$", src, re.M).group(0)
+    js = helper + "\n" + fn.group(0) + "\nconsole.log(JSON.stringify(" + json.dumps(comps) + ".map(function (c) { return Math.round(priScoreOf(c) * 100) / 100; })));"
+    out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True, check=True).stdout)
+    assert out == [intel.priority_score(c) for c in cases]
