@@ -148,7 +148,9 @@ def _link_for(owner: str, links: pd.DataFrame, truncated: bool = False):
 
 def _vessel_hits(ship: dict, lst: pd.DataFrame) -> list[dict]:
     """Listed vessels with this ship's IMO number (likely) or only its exact name (possible: names repeat);
-    ship names never match companies."""
+    ship names never match companies. A name match is dropped when both IMO numbers are known and differ (another
+    ship), and a former / other name of the listed vessel counts only with the IMO: tanker names are reused (R/V
+    ATLANTIS is not STARLA, an Iranian tanker once named ATLANTIS)."""
     if not len(lst):
         return []
     v = lst[lst["type"] == "Vessel"]
@@ -158,7 +160,9 @@ def _vessel_hits(ship: dict, lst: pd.DataFrame) -> list[dict]:
     for _, row in v.iterrows():
         if len(imo) == 7 and f"IMO {imo}" in row["ids"]:
             out.append(_hit(row, 1.0, "likely"))
-        elif len(q) >= MIN_LEN and q in [row["norm"], *row["norm_alts"]]:
+        elif len(q) >= MIN_LEN and q == row["norm"]:
+            if len(imo) == 7 and re.search(r"IMO \d{7}", row["ids"]):
+                continue                                       # both IMO numbers known, and they differ
             out.append(_hit(row, 1.0, "possible"))
     return out
 

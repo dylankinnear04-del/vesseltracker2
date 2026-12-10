@@ -90,6 +90,8 @@ ships. Matches are leads for an analyst, never findings:
 - **Likely** — the same name (after removing legal forms like JSC, Ltd), another listed name, a listed
   vessel's IMO number, or the start of a name the GFW registry cut short (~30 characters).
 - **Possible · verify** — a similar name (≥ 88 %), a ship matched by name only, or a short one-word name.
+  A ship matched by name needs the listed vessel's current name, and no IMO number that disagrees: former
+  names of sanctioned tankers are reused (R/V ATLANTIS is not STARLA, an Iranian tanker once named ATLANTIS).
 
 To add what registries leave out, add a row to `reference_data/entity_links.csv`: `match_name` (the owner as
 the registry or catalog spells it), `parent`, `ultimate_owner`, `state_owned` (yes/no), `country` (ISO3),

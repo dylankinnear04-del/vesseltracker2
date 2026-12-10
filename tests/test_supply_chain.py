@@ -231,3 +231,28 @@ def test_vessel_name_only_match_is_possible():
 def test_short_one_word_names_are_possible_at_most():
     lst = _list_of(("OCEAN INC.", "Specially Designated Nationals (SDN) - Treasury Department"))
     assert [h["level"] for h in sc.screen("Ocean Co Ltd", lst)] == ["possible"]
+
+
+def _vessels(*rows):
+    import io
+    import pandas as pd
+    base = {c: "" for c in sc.LIST_COLUMNS}
+    buf = io.StringIO()
+    pd.DataFrame([dict(base, type="Vessel", source="Specially Designated Nationals (SDN) - Treasury Department", **r)
+                  for r in rows]).to_csv(buf, index=False)
+    buf.seek(0)
+    return sc.load_list(buf)
+
+
+def test_name_match_with_a_different_imo_is_not_the_same_ship():
+    """R/V ATLANTIS (IMO 8705020) is not STARLA, an Iranian tanker formerly named ATLANTIS (IMO 9569621)."""
+    v = _vessels(dict(name="STARLA", alt_names="ATLANTIS", ids="Vessel Registration Identification, IMO 9569621"))
+    assert sc.ship_chain(ship("Atlantis", imo="8705020"), "", LINKS, v)["ship_hits"] == []
+
+
+def test_former_name_alone_is_not_a_match_when_our_imo_is_unknown():
+    v = _vessels(dict(name="STARLA", alt_names="ATLANTIS", ids="Vessel Registration Identification, IMO 9569621"),
+                 dict(name="NEPTUNE", ids=""))
+    assert sc.ship_chain(ship("Atlantis"), "", LINKS, v)["ship_hits"] == []                       # former name only
+    assert [h["entry"] for h in sc.ship_chain(ship("Neptune"), "", LINKS, v)["ship_hits"]] == ["NEPTUNE"]   # current name
+    assert [h["level"] for h in sc.ship_chain(ship("Atlantis", imo="9569621"), "", LINKS, v)["ship_hits"]] == ["likely"]
