@@ -48,6 +48,7 @@
     '.newtag{display:inline-block;padding:0 4px;border-radius:2px;background:#9aa7b433;color:#c5d0da;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}.newtag.is-new{background:#7CFC9A33;color:#9dffb4}.stx-review{margin-top:6px}.stx-review .cbtn{margin:2px 2px 0 0}' +
     '.cbbadge{display:inline-block;padding:0 4px;border-radius:2px;background:#2ec4d633;color:#8fe6f0;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}' +
     '.stx-overview .stx-ovrow{margin:3px 0 0;font-size:12px}.stx-overview .ptag{display:inline-block}' +
+    '.cbadge.NEW{color:var(--accent);border-color:#5cc8ff77}' +
     '.sftag{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:2px;background:#8d6e6333;color:#d7b9a8;font:600 9.5px var(--f-mono);letter-spacing:.05em;cursor:help}';
   document.head.appendChild(css);
 

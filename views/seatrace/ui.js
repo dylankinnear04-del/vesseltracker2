@@ -528,6 +528,7 @@
     var steps = [];
     steps.push({ k: 'Bottom line up front', bluf: true, title: 'Judgments from ' + span + ' of real AIS', theatre: true, sel: flagged, kj: [],
       trust: '<b>Why trust the detections:</b> ' + (site ? 'the stationkeeping model matches Chikyu’s documented rare-earth mud test, and ' : '') + GV.skAgree + ' of ' + GV.sk + ' station detections coincide with Global Fishing Watch’s own, independently computed loitering events. The survey detector finds ' + RG.survey.tp + ' of ' + (RG.survey.tp + RG.survey.fn) + ' surveys in the labeled test set with no false alarms.' });
+    var WK = weekNews(); if (WK) steps.push(WK);
     steps.push({ k: 'The season', title: MON(E.T_START) + ' to ' + MON(E.AS_OF) + ' in 25 seconds', lapse: true,
       pts: [D.stats.vessels + ' ships and ' + D.stats.positionsRaw.toLocaleString() + ' positions: ' + feedText() + '.'].concat(discPoint()).concat(['Each ship trails its last four days. Yellow squares are surveys and purple dots are stationkeeping. Each one flashes when it starts.', 'Ship colours follow each ship’s highest priority: orange P2, blue P3, grey P4.']),
       so: nAsia + ' of ' + D.events.length + ' detections are in the East and South China Seas and the waters around Japan. Only ' + isa.length + ' fall inside ISA contract areas.' });
@@ -610,6 +611,7 @@
     if (J.jp !== undefined) kj.push({ step: J.jp, conf: 'HIGH', t: 'Japan is following up its rare-earth mud test near Minamitorishima.', s: 'After Chikyu’s ' + siteDays + '-day test, ' + Object.keys(jpBy).map(function (id) { return tc(V[id].name); }).join(' and ') + ' held station within ' + Math.round(Math.max.apply(null, jp.map(function (e) { return E.hav(e.center[0], e.center[1], site.lat, site.lon); }))) + ' km of the site.' });
     if (J.fe !== undefined) kj.push({ step: J.fe, conf: 'MODERATE', t: 'Chinese state ships worked inside EEZs claimed by neighbours.', s: Object.keys(feBy).map(function (k) { return k.replace(' EEZ', ''); }).join(', ') + '. Several of these waters are disputed.' });
     if (J.isa !== undefined) kj.push({ step: J.isa, conf: 'MODERATE', t: 'Ships stopped inside ISA contract areas. No mining was seen.', s: 'The data is too coarse to rule out collection.' });
+    if (WK) kj.unshift({ step: 1, conf: 'NEW', t: WK.headline, s: WK.sub });
     steps[0].kj = kj;
     return steps;
   }
@@ -731,6 +733,48 @@
     if (f.gfw_event) out += ', ' + n(f.gfw_event) + ' stand-in positions from GFW loitering and port-visit events';
     if (f.aisstream) out += ', ' + n(f.aisstream) + ' near-shore AIS fixes from aisstream.io';
     return out;
+  }
+
+  /* Survey Detector: "This week" briefing step: the 7 days to the data date. New and still-running detections (P1/P2
+     first, with where they are), candidate vessels the last sweep added, and how many ships were active. null when
+     nothing happened. */
+  function wherePhrase(e) {
+    var sf = E.seafloorOn && E.seafloorOn(e);
+    if (e.zone) return 'inside the ' + esc(e.zone.contractor) + ' ISA contract area';
+    if (sf && sf.kind === 'vent') return 'at the ' + esc(sf.vent) + ' vent field (' + esc(sf.vent_region) + ')';
+    if (e.mntKm < 300) return Math.round(e.mntKm) + ' km from Minamitorishima';
+    if (e.eez && V[e.vessel] && e.eez.sov.indexOf(V[e.vessel].country) < 0) return 'inside the ' + esc(e.eez.name.replace(' Exclusive Economic Zone', ' EEZ'));
+    if (sf) return sf.kind === 'ridge' ? 'on a mid-ocean ridge' : 'on a seamount';
+    return e.eez ? 'in the ' + esc(e.eez.name.replace(' Exclusive Economic Zone', ' EEZ')) : 'on the high seas';
+  }
+  function weekNews() {
+    var from = E.AS_OF - 7 * DAY, RANK = { P1: 0, P2: 1, P3: 2, P4: 3 };
+    var evW = D.events.filter(function (e) { return e.t1 >= from; }).sort(function (a, b) { return RANK[a.tier] - RANK[b.tier] || b.priScore - a.priScore; });
+    var hi = evW.filter(function (e) { return e.tier === 'P1' || e.tier === 'P2'; });
+    var started = evW.filter(function (e) { return e.t0 >= from; }).length;
+    var cand = D.vessels.filter(function (v) { var x = DISC[v.id], t = discDay(x); return x && x.status === 'discovered' && t !== null && t >= from - DAY; });
+    var deep = cand.filter(function (v) { return !DISC[v.id].shelf; }).sort(function (a, b) { return (DISC[b.id].score || 0) - (DISC[a.id].score || 0); });
+    var active = uniq(evW.map(function (e) { return e.vessel; }));
+    if (!evW.length && !cand.length) return null;
+    var pl = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };
+    var pts = [];
+    pts.push('<b>' + pl(evW.length, 'detection') + '</b> ran in the 7 days to ' + fDs(E.AS_OF) + ' (' + started + ' new), by ' + pl(active.length, 'ship') + '.' + (hi.length ? ' <b>' + hi.length + '</b> ' + (hi.length === 1 ? 'is' : 'are') + ' P1 or P2:' : ' None is P1 or P2.'));
+    hi.slice(0, 5).forEach(function (e) { pts.push('<span class="ptag ' + e.tier + '">' + e.tier + '</span> <b>' + esc(tc(V[e.vessel].name)) + '</b>: ' + E.MODEL[e.model].short.toLowerCase() + ' ' + wherePhrase(e) + ', ' + fDs(e.t0) + (e.t1 >= E.AS_OF - H ? ' (still running)' : '') + '.'); });
+    if (hi.length > 5) pts.push('…and ' + (hi.length - 5) + ' more in the alert queue.');
+    if (deep.length) pts.push('<b>' + pl(deep.length, 'new candidate vessel') + '</b> from the last sweep' + (DISCS.sweepDate ? ' (' + esc(DISCS.sweepDate) + ')' : '') + ': ' + deep.slice(0, 5).map(function (v) { return esc(tc(v.name)) + ' (' + esc(v.country || '?') + ')'; }).join(', ') + (deep.length > 5 ? ' and ' + (deep.length - 5) + ' more' : '') + '. Review them under <b>Candidate vessels</b>.');
+    if (cand.length > deep.length) pts.push(pl(cand.length - deep.length, 'near-shore ship') + ' (placer or phosphorite areas) went to <b>Near-shore mining</b>.');
+    if (!deep.length && DISCS.sweepDate) pts.push('The last sweep (' + esc(DISCS.sweepDate) + ') added no new deep-sea candidates.');
+    var headline = hi.length ? pl(hi.length, 'P1/P2 detection') + ' this week' + (deep.length ? ', ' + pl(deep.length, 'new candidate') : '') : evW.length ? pl(evW.length, 'detection') + ' this week, none urgent' + (deep.length ? '; ' + pl(deep.length, 'new candidate') : '') : pl(deep.length || cand.length, 'new candidate vessel') + ' this week';
+    var sub = hi.length ? hi.slice(0, 3).map(function (e) { return tc(V[e.vessel].name); }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + (hi.length > 3 ? ' and others' : '') + '.' : 'Week to ' + fDs(E.AS_OF) + '.';
+    var sel = uniq(hi.map(function (e) { return e.vessel; }).concat(deep.map(function (v) { return v.id; })));
+    var focus = hi.length ? hi : evW;
+    var st = { k: 'This week', title: 'Recent updates: the week to ' + fDs(E.AS_OF), pts: pts, headline: headline, sub: sub,
+      so: hi.length ? 'Open the alert queue for the full evidence on each.' : 'Nothing this week needs urgent attention.',
+      sel: sel.length ? sel : active, win: [from - DAY, E.AS_OF], layers: { calls: false, hot: false },
+      notes: spread(hi.slice(0, 5).map(function (e) { return { at: e.center, html: '<b>' + esc(tc(V[e.vessel].name)) + '</b> · ' + e.tier, dir: 'right', cls: e.tier === 'P1' ? 'warn' : '' }; }), 160) };
+    if (focus.length) { st.bounds = boundsOf(focus.slice(0, 8)).pad(0.3); st.z = 7; st.ev = focus[0].id; }
+    else st.theatre = true;
+    return st;
   }
 
   /* Survey Detector: the briefing's discovery point (none when the sweep found nothing) */
