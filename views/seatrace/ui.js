@@ -747,12 +747,14 @@
     if (sf) return sf.kind === 'ridge' ? 'on a mid-ocean ridge' : 'on a seamount';
     return e.eez ? 'in the ' + esc(e.eez.name.replace(' Exclusive Economic Zone', ' EEZ')) : 'on the high seas';
   }
+  /* added by the latest sweep (a ship's first_seen is the sweep that added it); without a sweep date, since `since` */
+  function lastSweepNew(x, since) { if (!x || x.status !== 'discovered') return false; if (DISCS.sweepDate) return x.firstSeen === DISCS.sweepDate; var t = discDay(x); return t !== null && t >= since; }
   function weekNews() {
     var from = E.AS_OF - 7 * DAY, RANK = { P1: 0, P2: 1, P3: 2, P4: 3 };
     var evW = D.events.filter(function (e) { return e.t1 >= from; }).sort(function (a, b) { return RANK[a.tier] - RANK[b.tier] || b.priScore - a.priScore; });
     var hi = evW.filter(function (e) { return e.tier === 'P1' || e.tier === 'P2'; });
     var started = evW.filter(function (e) { return e.t0 >= from; }).length;
-    var cand = D.vessels.filter(function (v) { var x = DISC[v.id], t = discDay(x); return x && x.status === 'discovered' && t !== null && t >= from - DAY; });
+    var cand = D.vessels.filter(function (v) { return lastSweepNew(DISC[v.id], from - DAY); });
     var deep = cand.filter(function (v) { return !DISC[v.id].shelf; }).sort(function (a, b) { return (DISC[b.id].score || 0) - (DISC[a.id].score || 0); });
     var active = uniq(evW.map(function (e) { return e.vessel; }));
     if (!evW.length && !cand.length) return null;
@@ -781,9 +783,9 @@
   function discPoint() {
     var all = D.vessels.filter(function (v) { return DISC[v.id] && DISC[v.id].status === 'discovered' && !DISC[v.id].shelf; });
     if (!all.length) return [];
-    var wk = all.filter(function (v) { var t = discDay(DISC[v.id]); return t !== null && Date.now() - t <= 7 * DAY; });
+    var wk = all.filter(function (v) { return lastSweepNew(DISC[v.id], Date.now() - 7 * DAY); });
     var top = (wk.length ? wk : all).slice().sort(function (a, b) { return (DISC[b.id].score || 0) - (DISC[a.id].score || 0); }).slice(0, 3);
-    return [wk.length + ' candidate vessel' + (wk.length === 1 ? '' : 's') + ' identified this week (' + all.length + ' in all): ' + top.map(function (v) { return esc(v.name); }).join(', ') + '. Choose <b>Candidate vessels</b> in the ship menu to review them.'];
+    return [wk.length + ' candidate vessel' + (wk.length === 1 ? '' : 's') + ' added by the last sweep (' + all.length + ' in all): ' + top.map(function (v) { return esc(v.name); }).join(', ') + '. Choose <b>Candidate vessels</b> in the ship menu to review them.'];
   }
 
   /* Survey Detector: Validation section on the weekly area sweep (discover.py) */
