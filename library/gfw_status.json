@@ -6,15 +6,15 @@
   "ok": false
  },
  "discovery": {
-  "added": 102,
-  "areas": 29,
-  "candidates": 5858,
-  "date": "2026-12-04",
-  "events": 25663,
+  "added": 6,
+  "areas": 32,
+  "candidates": 6123,
+  "date": "2026-12-10",
+  "events": 26331,
   "failed": [],
-  "known": 19,
-  "new": 5858,
-  "passed": 5737
+  "known": 21,
+  "new": 630,
+  "passed": 5994
  },
  "mining": {
   "down_since": "2026-11-10",
