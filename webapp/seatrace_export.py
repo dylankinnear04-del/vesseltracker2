@@ -238,15 +238,17 @@ def discovery_extras(blob: dict) -> dict:
         st = {}
     by_mmsi = {str(v["mmsi"]): v["id"] for v in blob["vessels"]}
     watch = _watchlist()
-    found = {}
+    found, shelf = {}, discover.shelf_areas()
     for _, r in d.iterrows():
         vid = by_mmsi.get(r["mmsi"])
         if vid is None or r["status"] not in ("added", "known") or r["mmsi"] in watch:   # watchlist ships are never candidates
             continue
         found[vid] = {"status": "discovered" if r["status"] == "added" else "active", "firstSeen": r["first_seen"],
                       "why": r["why"], "score": _r(pd.to_numeric(r["score"], errors="coerce"), 2),
-                      "areas": [a for a in r["areas"].split(";") if a]}
-    passed = d[d["status"] == "passed"].assign(_s=pd.to_numeric(d["score"], errors="coerce")).sort_values("_s", ascending=False)
+                      "areas": [a for a in r["areas"].split(";") if a], "mmsi": r["mmsi"],
+                      "shelf": r["status"] == "added" and discover.is_nearshore(r["areas"], shelf)}
+    passed = d[d["status"] == "passed"]
+    passed = passed.assign(_s=pd.to_numeric(passed["score"], errors="coerce")).sort_values("_s", ascending=False)
     passed = passed[passed["mmsi"].str.fullmatch(r"\d{9}") & passed["name"].map(discover._named)
                     & ~passed["why"].str.startswith(("fishing gear", "no usable name", "no MMSI"))]   # leads only
     top = [{"name": (r["name"] or r["mmsi"] or "unnamed").title(), "flag": r["flag"], "gfwType": r["gfw_type"],

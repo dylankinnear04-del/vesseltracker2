@@ -375,8 +375,20 @@ anchorages.
 On the site, candidate vessels have their own ship group, **Candidate vessels**, kept apart
 from **Known mining ships** (the watchlist). They carry a RECENT tag for 30 days (then
 CANDIDATE), library ships the sweep saw working there carry ACTIVE, and in All ships the
-fleet's **Candidate vessels** filter lists them. The
-ship card says why each was found and has a Dismiss button (this browser only). Validation
+fleet's **Candidate vessels** filter lists them. Candidates seen only at shallow-shelf mines
+(Bangka tin dredging, Namibian diamonds, iron sands, shelf phosphate) are in their own group,
+**Near-shore mining**, so Candidate vessels holds the deep-sea leads.
+
+Each candidate's card has **Promote to watchlist / Keep watching / Not relevant**. Reviews are
+kept in your browser; **Export candidate reviews** saves `candidate_reviews.csv`, and
+
+```
+python discover.py --apply-reviews candidate_reviews.csv
+```
+
+adds promoted ships to `library/watchlist_deep_sea_mining.csv` and marks the others `rejected`
+in `library/discovered.csv` (off the candidate list, never re-added). Commit both files. The
+ship card says why each was found. Validation
 section 2c shows the counts and the closest misses. A candidate vessel is a lead found
 automatically, not a finding. While GFW tracks are paused they have stations from events
 but no survey lines.

@@ -282,8 +282,9 @@ def ship_kind(ship_type: str) -> str:
 # ============================================================
 
 # known mining ships (the watchlist) and the candidates the Sunday area sweep found are kept apart
-GROUPS = {"mining": "Known mining ships", "candidates": "Candidate vessels", "china": "Chinese research",
-          "all": "All ships"}
+# (candidates seen only at shallow-shelf mines, such as Bangka tin dredging, are their own group: near-shore)
+GROUPS = {"mining": "Known mining ships", "candidates": "Candidate vessels", "nearshore": "Near-shore mining",
+          "china": "Chinese research", "all": "All ships"}
 WINDOWS = {"30d": ("Last 30 days", 30), "6m": ("Last 6 months", 182),
            "1y": ("Last year", 365), "all": ("All data", None)}
 
@@ -304,10 +305,11 @@ def library() -> pd.DataFrame:
     if not len(lib):
         return lib
     watch = watchlist_mmsi(WATCHLIST.stat().st_mtime if WATCHLIST.exists() else 0.0)
-    candidates = frozenset(discover.added_mmsis(LIBRARY)) - watch
+    nearshore = discover.nearshore_mmsis(LIBRARY) - watch
+    candidates = frozenset(discover.added_mmsis(LIBRARY)) - watch - nearshore
     return lib.assign(kind=lib["ship_type"].map(ship_kind), flag=lib["flag"].replace("", "Unknown"),
                       mining=lib["mmsi"].isin(watch), candidate=lib["mmsi"].isin(candidates),
-                      watchlist=lib["mmsi"].isin(watch))
+                      nearshore=lib["mmsi"].isin(nearshore), watchlist=lib["mmsi"].isin(watch))
 
 
 def last_updated(lib: pd.DataFrame) -> datetime.date | None:
@@ -326,6 +328,8 @@ def select_ships(lib: pd.DataFrame, group: str, countries: tuple = ()) -> pd.Dat
         keep &= lib["mining"]
     elif group == "candidates":
         keep &= lib["candidate"]
+    elif group == "nearshore":
+        keep &= lib["nearshore"]
     elif group == "china":
         keep &= (lib["flag"] == "China") & (lib["kind"] == "Research / survey ship")
     if countries:

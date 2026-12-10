@@ -45,7 +45,7 @@
     '.stx-ent .ships{display:none;margin-top:6px;gap:3px}.stx-ent.open .ships{display:grid}.stx-ent .ships button{all:unset;cursor:pointer;color:var(--accent);font-size:12px}' +
     '.stx-ent .nums{font-family:var(--f-mono);font-size:11px;color:var(--ink-2)}' +
     '.cbtag{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:2px;background:#2ec4d633;color:#8fe6f0;font:600 9.5px var(--f-mono);letter-spacing:.05em;cursor:help;margin-left:4px}' +
-    '.newtag{display:inline-block;padding:0 4px;border-radius:2px;background:#9aa7b433;color:#c5d0da;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}.newtag.is-new{background:#7CFC9A33;color:#9dffb4}' +
+    '.newtag{display:inline-block;padding:0 4px;border-radius:2px;background:#9aa7b433;color:#c5d0da;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}.newtag.is-new{background:#7CFC9A33;color:#9dffb4}.stx-review{margin-top:6px}.stx-review .cbtn{margin:2px 2px 0 0}' +
     '.cbbadge{display:inline-block;padding:0 4px;border-radius:2px;background:#2ec4d633;color:#8fe6f0;font:600 9px/14px var(--f-mono);letter-spacing:.05em;vertical-align:1px;cursor:help}' +
     '.stx-overview .stx-ovrow{margin:3px 0 0;font-size:12px}.stx-overview .ptag{display:inline-block}' +
     '.sftag{display:inline-grid;place-items:center;height:16px;padding:0 5px;border-radius:2px;background:#8d6e6333;color:#d7b9a8;font:600 9.5px var(--f-mono);letter-spacing:.05em;cursor:help}';
@@ -302,9 +302,21 @@
       (mlist.length ? '<br><span class="src">Minerals: ' + mlist.map(function (m) { return esc(m) + (mins[m] ? ' (critical)' : ''); }).join(', ') + '</span>' : '') : '<span class="src">No detections</span>') + '</div>';
     /* discovered by the weekly area sweep (discover.py) */
     var dx = A.disc && A.disc(v);
-    if (dx) out += '<div data-discovered="' + v.id + '"><span class="lab">' + (dx.status === 'active' ? 'Active in mining areas' : 'Candidate vessel') + '</span>' +
-      (A.discNew(dx) ? '<span class="newtag is-new">RECENT</span> ' : '') + '<span class="src">' + esc(A.discText(dx)) + ' by the weekly area sweep · score ' + (dx.score === null ? '–' : dx.score.toFixed(2)) + '</span><br>' + esc(dx.why) +
-      '<br><span class="src">Found automatically from where it stopped: a lead to check, not evidence of mining.</span> <button class="link" type="button" data-dismissnew="' + v.id + '">Dismiss</button></div>';
+    if (dx) {
+      var rv = A.reviewOf(v), nrev = Object.keys(A.reviews()).length;
+      var head = dx.status === 'active' ? 'Active in mining areas' : dx.shelf ? 'Near-shore mining' : 'Candidate vessel';
+      out += '<div data-discovered="' + v.id + '"><span class="lab">' + head + '</span>' +
+        (A.discNew(dx, v.id) ? '<span class="newtag is-new">RECENT</span> ' : '') + '<span class="src">' + esc(A.discText(dx)) + ' by the weekly area sweep · score ' + (dx.score === null ? '–' : dx.score.toFixed(2)) + '</span><br>' + esc(dx.why) +
+        '<br><span class="src">' + (dx.shelf ? 'Seen only at shallow-shelf mines (tin, diamonds, iron sands, phosphate): mining, but not deep-sea.' : 'Found automatically from where it stopped: a lead to check, not evidence of mining.') + '</span>';
+      if (dx.status === 'discovered') {
+        out += '<div class="stx-review"><span class="src">Review:</span> ' + [['promote', 'Promote to watchlist'], ['keep', 'Keep watching'], ['reject', 'Not relevant']].map(function (b) {
+          return '<button class="cbtn" type="button" data-review="' + b[0] + '" data-reviewv="' + v.id + '" aria-pressed="' + (!!rv && rv.decision === b[0]) + '">' + b[1] + '</button>';
+        }).join(' ') + (rv ? ' <button class="link" type="button" data-review="" data-reviewv="' + v.id + '">Undo</button>' : '') +
+          '<br><span class="src">' + (rv ? 'Marked ' + esc(A.REVIEW_LAB[rv.decision].toLowerCase()) + ' ' + esc(rv.date) + ' in this browser. ' : '') +
+          (nrev ? '<button class="link" type="button" data-reviewexport="1">Export candidate reviews (' + nrev + ')</button> to apply them to the watchlist.' : 'Reviews stay in this browser until exported.') + '</span></div>';
+      }
+      out += '</div>';
+    }
     /* cable watch */
     var aff = (X.cableAffinity || {})[v.id], eps = ((X.cableWatch || {})[v.id] || []).slice().sort(function (a, b) { return b.t0 - a.t0; });
     if (aff || eps.length) {
@@ -321,6 +333,13 @@
     var t = e.target, g = t && t.getAttribute && t.getAttribute('data-cwgo');
     var dn = t && t.getAttribute && t.getAttribute('data-dismissnew');
     if (dn) { A.dismissNew(dn); var row = t.closest('[data-discovered]'); if (row) row.remove(); A.renderFleet(); A.toast('Badge dismissed in this browser'); return; }
+    var rvv = t && t.getAttribute && t.getAttribute('data-reviewv');
+    if (rvv) {
+      var rvs = A.D.vessels.filter(function (x) { return x.id === rvv; })[0];
+      if (rvs) { A.setReview(rvs, t.getAttribute('data-review')); A.renderFleet(); A.renderIntel(); A.toast(t.getAttribute('data-review') ? 'Review saved in this browser' : 'Review removed'); }
+      return;
+    }
+    if (t && t.getAttribute && t.getAttribute('data-reviewexport')) { download('candidate_reviews.csv', candidateReviewsCsv()); return; }
     if (g) { var p = g.split(','); S.layers.cablewatch = true; A.renderLayers(); applyLayers(); map.setView([+p[0], +p[1]], 8); }
   });
 
@@ -392,6 +411,12 @@
       a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = name;
       document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
     } catch (err) { A.copy(text, name); }
+  }
+  /* candidate vessel reviews: python discover.py --apply-reviews candidate_reviews.csv */
+  function candidateReviewsCsv() {
+    var r = A.reviews(), rows = [['mmsi', 'name', 'flag', 'decision', 'date']], words = { promote: 'promote', keep: 'keep watching', reject: 'not relevant' };
+    Object.keys(r).forEach(function (id) { var x = r[id]; rows.push([x.mmsi, x.name, x.flag, words[x.decision] || x.decision, x.date]); });
+    return rows.map(function (row) { return row.map(csvCell).join(','); }).join('\n') + '\n';
   }
   function reviewsCsv() {
     var cases = A.store.d.cases, rows = [['id', 'vessel', 'status', 'note']];

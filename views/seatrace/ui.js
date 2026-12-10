@@ -63,16 +63,25 @@
   function dismissed() { try { return JSON.parse(localStorage.getItem(DISMISS_KEY) || '[]') || []; } catch (err) { return []; } }
   function dismissNew(id) { var d = dismissed(); if (d.indexOf(id) < 0) d.push(id); try { localStorage.setItem(DISMISS_KEY, JSON.stringify(d)); } catch (err) { /* blocked: this session only */ DISMISSED_MEM.push(id); } }
   var DISMISSED_MEM = [];
-  function disc(v) { var x = v && DISC[v.id]; return x && dismissed().indexOf(v.id) < 0 && DISMISSED_MEM.indexOf(v.id) < 0 ? x : null; }
+  function disc(v) { var x = v && DISC[v.id]; return x || null; }
+  function wasDismissed(id) { return dismissed().indexOf(id) >= 0 || DISMISSED_MEM.indexOf(id) >= 0; }
+  /* analyst reviews of candidate vessels (promote / keep watching / not relevant), kept in this browser and exported
+     as a CSV that discover.py --apply-reviews applies to the watchlist and the sweep */
+  var REVIEW_KEY = 'st-candidate-reviews', REVIEW_MEM = {};
+  var REVIEW_LAB = { promote: 'TO WATCHLIST', keep: 'WATCHING', reject: 'NOT RELEVANT' };
+  function reviews() { try { return JSON.parse(localStorage.getItem(REVIEW_KEY) || '{}') || {}; } catch (err) { return REVIEW_MEM; } }
+  function setReview(v, decision) { var r = reviews(); if (decision) r[v.id] = { decision: decision, mmsi: (DISC[v.id] || {}).mmsi || v.mmsi || '', name: v.name, flag: v.country || '', date: new Date().toISOString().slice(0, 10) }; else delete r[v.id]; try { localStorage.setItem(REVIEW_KEY, JSON.stringify(r)); } catch (err) { REVIEW_MEM = r; } }
+  function reviewOf(v) { return v ? reviews()[v.id] || null : null; }
   function discDay(x) { return x && x.firstSeen ? Date.parse(x.firstSeen + 'T00:00:00Z') : null; }
-  function discNew(x) { var t = discDay(x); return !!(x && x.status === 'discovered' && t !== null && Date.now() - t <= (DISCS.newDays || 30) * DAY); }
+  function discNew(x, id) { var t = discDay(x); return !!(x && x.status === 'discovered' && !x.shelf && t !== null && Date.now() - t <= (DISCS.newDays || 30) * DAY && !(id && (wasDismissed(id) || reviews()[id]))); }
   function discText(x) { var t = discDay(x), d = t !== null ? fDs(t) : ''; return x.status === 'active' ? 'Active in mining areas since ' + d : 'Identified as a candidate ' + d; }
   function discBadge(v) {
     var x = disc(v); if (!x) return '';
-    var lab = x.status === 'active' ? 'ACTIVE' : discNew(x) ? 'RECENT' : 'CANDIDATE';
+    var rv = reviewOf(v);
+    var lab = x.status === 'active' ? 'ACTIVE' : rv ? REVIEW_LAB[rv.decision] : x.shelf ? 'NEAR-SHORE' : discNew(x, v.id) ? 'RECENT' : 'CANDIDATE';
     return ' <span class="newtag' + (lab === 'RECENT' ? ' is-new' : '') + '" title="' + esc(discText(x) + ' · ' + x.why) + '">' + lab + '</span>';
   }
-  var nDisc = D.vessels.filter(function (v) { var x = disc(v); return x && x.status === 'discovered'; }).length;
+  var nDisc = D.vessels.filter(function (v) { var x = disc(v); return x && x.status === 'discovered' && !x.shelf; }).length;
   var FCH = [['flagged', 'Has detections'], ['ret', 'Same-port return'], ['watch', 'Mining watchlist'], ['cable', 'Cable watch']].concat(nDisc ? [['new', 'Candidate vessels ' + nDisc]] : []);
   function renderFChips() { $('fchips').innerHTML = FCH.map(function (c) { return '<button class="chip" type="button" data-f="' + c[0] + '" aria-pressed="' + S.f[c[0]] + '">' + c[1] + '</button>'; }).join(''); }
   function vMatch(v) {
@@ -83,7 +92,7 @@
     if (S.f.ret && !v.sameReturns) return false;
     if (S.f.watch && !isWatch(v)) return false;
     if (S.f.cable && !(E.cableFlag && E.cableFlag(v))) return false;
-    if (S.f.new && !(disc(v) && disc(v).status === 'discovered')) return false;
+    if (S.f.new && !(disc(v) && disc(v).status === 'discovered' && !disc(v).shelf)) return false;
     return true;
   }
   function stPill(v) {
@@ -723,7 +732,7 @@
 
   /* Survey Detector: the briefing's discovery point (none when the sweep found nothing) */
   function discPoint() {
-    var all = D.vessels.filter(function (v) { return DISC[v.id] && DISC[v.id].status === 'discovered'; });
+    var all = D.vessels.filter(function (v) { return DISC[v.id] && DISC[v.id].status === 'discovered' && !DISC[v.id].shelf; });
     if (!all.length) return [];
     var wk = all.filter(function (v) { var t = discDay(DISC[v.id]); return t !== null && Date.now() - t <= 7 * DAY; });
     var top = (wk.length ? wk : all).slice().sort(function (a, b) { return (DISC[b.id].score || 0) - (DISC[a.id].score || 0); }).slice(0, 3);
@@ -771,7 +780,7 @@
       '<tr><td><b>Interface</b></td><td>SeaTrace, a JMU capstone prototype, adapted to the Survey Detector pipeline</td><td>Layout, scoring engine, briefing and review workflow from SeaTrace; data, ports, routes, uploads and model comparison from the Survey Detector.</td></tr>' +
       '<tr><td><b>Mineral contract areas</b></td><td>International Seabed Authority public map service, read live (not stored), <a href="https://www.isa.org.jm/maps" target="_blank" rel="noopener">isa.org.jm/maps</a></td><td>' + st.zones + ' active contracts: nodules (PMN), polymetallic sulphides (PMS), cobalt-rich crusts (CFC).</td></tr>' +
       '<tr><td><b>EEZs</b></td><td>Marine Regions World EEZ v12 (VLIZ), <a href="https://www.marineregions.org/" target="_blank" rel="noopener">marineregions.org</a></td><td>Each detection centre looked up against the EEZ polygons; ' + D.eezLines.length.toLocaleString() + ' boundary lines (200 nm limits, median lines, treaties, unsettled and joint-regime lines) drawn on the map, simplified to about 2 km.</td></tr>' +
-      (DISCS.sweepDate ? '<tr><td><b>Candidate vessels</b></td><td>Global Fishing Watch v3 events API, area search (loitering, AIS gaps) over ' + DISCS.swept + ' mining areas, every Sunday, by <span class="mono">discover.py</span>; ship types checked against GFW’s vessel identity records</td><td>' + DISCS.added + ' ships added automatically (at most 150): score of ship type × activity at least 0.35, with 24 h or more and at least 2 stops away from ports. Shown in their own ship group, Candidate vessels, apart from the known mining ships; tagged RECENT for ' + (DISCS.newDays || 30) + ' days; Validation lists the closest misses.</td></tr>' : '') +
+      (DISCS.sweepDate ? '<tr><td><b>Candidate vessels</b></td><td>Global Fishing Watch v3 events API, area search (loitering, AIS gaps) over ' + DISCS.swept + ' mining areas, every Sunday, by <span class="mono">discover.py</span>; ship types checked against GFW’s vessel identity records</td><td>' + DISCS.added + ' ships added automatically (at most 150): score of ship type × activity at least 0.35, with 24 h or more and at least 2 stops away from ports. Shown in their own ship group, Candidate vessels, apart from the known mining ships; ships seen only at shallow-shelf mines (tin, diamonds, iron sands, phosphate, 0–450 m) are in a group of their own, Near-shore mining. Tagged RECENT for ' + (DISCS.newDays || 30) + ' days. Each candidate can be reviewed (Promote to watchlist, Keep watching, Not relevant); the exported reviews are applied with <span class="mono">discover.py --apply-reviews</span>, and a ship marked not relevant is never added again; Validation lists the closest misses.</td></tr>' : '') +
       '<tr><td><b>Submarine cables</b></td><td>TeleGeography, <a href="https://www.submarinecablemap.com/" target="_blank" rel="noopener">Submarine Cable Map</a></td><td>Routes are schematic (a few km). Cable watch: a ship is flagged when the share of its stopped time (under 3 kn, more than 10 km from any port or cable landing) spent within 5 km of a cable is at least 1.5× the share of its underway time spent there, for 24 h or more; cable-laying and repair ships are labelled, not flagged. Only ships we follow are watched.</td></tr>' +
       '<tr><td><b>Seafloor shading</b></td><td>GEBCO Compilation Group, GEBCO Grid, via <a href="https://wms.gebco.net/" target="_blank" rel="noopener">GEBCO WMS</a></td><td>Map layer only (Layers ▸ Seafloor). Seamounts and ridges in the scoring come from the NOAA ETOPO 2022 grid.</td></tr>' +
       '<tr><td><b>Water depth</b></td><td>GEBCO 2020 grid via <a href="https://www.opentopodata.org/" target="_blank" rel="noopener">OpenTopoData</a></td><td>Depth sampled at each detection centre only (15 arc-second grid).</td></tr>' +
@@ -1124,7 +1133,7 @@
   window.SEATRACE = { E: E, D: D, V: V, S: S, EVI: EVI, map: map, LAYERS: LAYERS, store: store, renderLayers: renderLayers,
     renderIntel: renderIntel, renderAlerts: renderAlerts, renderFleet: renderFleet, renderMap: renderMap, focusEvent: focusEvent,
     focusVessel: focusVessel, setView: setView, caseOf: caseOf, toast: toast, copy: copy, esc: esc, fDs: fDs, fD: fD,
-    disc: disc, discNew: discNew, discText: discText, dismissNew: dismissNew,
+    disc: disc, discNew: discNew, discText: discText, dismissNew: dismissNew, reviews: reviews, setReview: setReview, reviewOf: reviewOf, REVIEW_LAB: REVIEW_LAB, DISC: DISC,
     groups: [gZones, gRee, gHot, gKnown, gGrat, gDyn, gMk] };
 
   /* ---------- init ---------- */

@@ -342,3 +342,56 @@ def test_library_flags_are_port_list_country_names():
     names = set(port_intel.port_countries())
     odd = sorted({f for f in lib["flag"] if f and f not in names})
     assert not odd, odd
+
+
+# ---------- candidate review: near-shore mining apart, analyst decisions applied ------------------------------------
+
+def test_nearshore_only_when_every_area_is_a_shallow_shelf_site():
+    assert discover.is_nearshore("Bangka-Belitung tin")
+    assert discover.is_nearshore("Namibia / South Africa diamonds;Namibian shelf phosphate")
+    assert not discover.is_nearshore("Bangka-Belitung tin;Clarion-Clipperton Zone")   # also worked in the deep sea
+    assert not discover.is_nearshore("Clarion-Clipperton Zone") and not discover.is_nearshore("")
+
+
+def _lib_with_candidates(tmp_path):
+    lib = small_library(tmp_path)
+    s = scores(("412000001", True, 0.9), ("525000002", True, 0.8), ("525000003", True, 0.7))
+    s.loc[1, "areas"] = "Bangka-Belitung tin"
+    discover.update_library(s, lib, D(2026, 12, 7))
+    pd.DataFrame({"name": ["Watch Ship"], "MMSI": ["563000003"], "flag": ["SGP"]}).to_csv(lib / "watch.csv", index=False)
+    return lib
+
+
+def test_nearshore_candidates_get_their_own_group(tmp_path, monkeypatch):
+    from webapp import data
+    lib = _lib_with_candidates(tmp_path)
+    monkeypatch.setattr(data, "LIBRARY", lib)
+    monkeypatch.setattr(data, "WATCHLIST", lib / "watch.csv")
+    got = data.library().assign(has_data=True)
+    assert set(data.select_ships(got, "candidates")["mmsi"]) == {"412000001", "525000003"}
+    assert set(data.select_ships(got, "nearshore")["mmsi"]) == {"525000002"}
+    assert list(data.GROUPS)[:3] == ["mining", "candidates", "nearshore"] and data.GROUPS["nearshore"] == "Near-shore mining"
+
+
+def test_apply_reviews_promotes_rejects_and_keeps(tmp_path):
+    lib = _lib_with_candidates(tmp_path)
+    reviews = pd.DataFrame({"mmsi": ["412000001", "525000003", "525000002", "999999999"],
+                            "name": ["A", "B", "C", "D"],
+                            "decision": ["promote", "not relevant", "keep watching", "promote"]})
+    n = discover.apply_reviews(reviews, lib, lib / "watch.csv", D(2026, 12, 10))
+    assert n == {"promoted": 1, "rejected": 1, "kept": 1, "unknown": 1}
+    w = pd.read_csv(lib / "watch.csv", dtype=str)
+    assert set(w["MMSI"]) == {"563000003", "412000001"} and list(w.columns) == ["name", "MMSI", "flag"]
+    d = discover.discovered(lib).set_index("mmsi")
+    assert d.loc["525000003", "status"] == "rejected" and d.loc["525000002", "status"] == "added"
+    assert "525000003" not in discover.added_mmsis(lib)
+    again = discover.apply_reviews(reviews, lib, lib / "watch.csv", D(2026, 12, 11))   # applying twice changes nothing
+    assert again["promoted"] == 0 and len(pd.read_csv(lib / "watch.csv")) == 2
+
+
+def test_a_rejected_ship_stays_rejected_when_the_sweep_sees_it_again(tmp_path):
+    lib = _lib_with_candidates(tmp_path)
+    discover.apply_reviews(pd.DataFrame({"mmsi": ["525000003"], "decision": ["not relevant"]}), lib, lib / "watch.csv",
+                           D(2026, 12, 10))
+    discover.update_library(scores(("525000003", True, 0.95)), lib, D(2026, 12, 13))
+    assert discover.discovered(lib).set_index("mmsi").loc["525000003", "status"] == "rejected"

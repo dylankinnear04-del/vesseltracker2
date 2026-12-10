@@ -359,8 +359,19 @@ def test_discovery_extras_marks_discovered_and_active_but_not_watchlist(tmp_path
     x = sx.discovery_extras(blob)
     assert x["discovered"]["a"]["status"] == "discovered" and x["discovered"]["a"]["areas"] == ["CCZ", "X"]
     assert x["discovered"]["b"]["status"] == "active" and "c" not in x["discovered"] and "d" not in x["discovered"]
+    assert x["discovered"]["a"]["shelf"] is False and x["discovered"]["a"]["mmsi"] == "412000001"
     assert x["discovery"]["swept"] == 30 and x["discovery"]["sweepDate"] == "2026-12-07"
     assert x["discovery"]["passedTop"][0]["name"] == "Tanker"
+
+
+def test_discovery_extras_marks_nearshore_and_leaves_out_rejected(tmp_path, monkeypatch):
+    lib = _disc(tmp_path, [
+        {"mmsi": "525000002", "status": "added", "first_seen": "2026-12-07", "why": "w", "score": "0.8", "areas": "Bangka-Belitung tin"},
+        {"mmsi": "525000003", "status": "rejected", "first_seen": "2026-12-07", "why": "w", "score": "0.7", "areas": "CCZ"}])
+    monkeypatch.setattr(data, "LIBRARY", lib)
+    monkeypatch.setattr(sx, "_watchlist", lambda: set())
+    x = sx.discovery_extras({"vessels": [{"id": "a", "mmsi": "525000002"}, {"id": "b", "mmsi": "525000003"}]})
+    assert x["discovered"]["a"]["shelf"] is True and "b" not in x["discovered"]
 
 
 def test_discovery_extras_without_a_sweep(tmp_path, monkeypatch):

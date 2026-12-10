@@ -38,6 +38,9 @@ DATASETS = {"public-global-loitering-events:latest": "loitering", "public-global
 # Okinawa Trough (East China Sea): 44,000 events, 5 h, 300+ fishing / oil-and-gas ships above the bar (sweep of
 # 2026-12-03); its research ships are already followed.
 SKIP_AREAS = {"Okinawa Trough"}
+# shallow-shelf mining (tin, diamonds, iron sands, phosphate: 0-450 m): real mining, but not deep-sea. Candidates seen
+# only in these areas are kept apart on the site ("Near-shore mining")
+SHELF_CATEGORIES = {"Marine placers", "Phosphorite"}
 MINING_CATEGORIES = {"Polymetallic nodules", "Cobalt-rich crusts", "Seafloor massive sulphides",
                      "Rare-earth-rich mud", "Phosphorite", "Marine placers"}
 TYPE_WEIGHT = {"seismic_vessel": 1.0, "other_non_fishing": 0.7, "": 0.4, "unknown": 0.4, "insufficient_data": 0.4,
@@ -279,6 +282,69 @@ def discovered(library: Path = LIBRARY) -> pd.DataFrame:
     return pd.read_csv(f, dtype=str).fillna("").reindex(columns=COLUMNS, fill_value="")
 
 
+def shelf_areas() -> frozenset:
+    """Names of the shallow-shelf mining areas (SHELF_CATEGORIES in seabed_resources.csv)."""
+    res = pd.read_csv(REFERENCE / "seabed_resources.csv")
+    return frozenset(res.loc[res["category"].isin(SHELF_CATEGORIES), "name"].astype(str))
+
+
+def is_nearshore(areas_text: str, shelf: frozenset | None = None) -> bool:
+    """True when every area a ship was seen in (';'-separated) is a shallow-shelf site."""
+    names = [a for a in str(areas_text or "").split(";") if a]
+    shelf = shelf_areas() if shelf is None else shelf
+    return bool(names) and all(a in shelf for a in names)
+
+
+def nearshore_mmsis(library: Path = LIBRARY) -> frozenset:
+    """Added ships seen only in shallow-shelf mining areas."""
+    d = discovered(library)
+    d = d[(d["status"] == "added") & (d["mmsi"] != "")]
+    shelf = shelf_areas()
+    return frozenset(d.loc[d["areas"].map(lambda a: is_nearshore(a, shelf)), "mmsi"])
+
+
+REVIEW_DECISIONS = {"promote": "promote", "promote to watchlist": "promote", "not relevant": "reject",
+                    "reject": "reject", "keep watching": "keep", "keep": "keep"}
+
+
+def apply_reviews(reviews: pd.DataFrame, library: Path, watchlist: Path, today: dt.date) -> dict:
+    """Apply the site's exported candidate reviews (mmsi, decision): promote -> added to the watchlist CSV;
+    not relevant -> status 'rejected' in discovered.csv (off the candidate list, never re-added); keep watching ->
+    no change. Only ships the sweep added count; applying the same file twice changes nothing."""
+    d = discovered(library)
+    idx = {m: i for i, m in enumerate(d["mmsi"]) if m}
+    w = pd.read_csv(watchlist, dtype=str).fillna("") if watchlist.exists() else pd.DataFrame(columns=["name", "MMSI", "flag"])
+    mcol = next((c for c in w.columns if c.strip().lower() == "mmsi"), "MMSI")
+    ncol = next((c for c in w.columns if c.strip().lower() == "name"), "name")
+    fcol = next((c for c in w.columns if c.strip().lower() == "flag"), "flag")
+    on_list = set(w[mcol].str.strip()) if mcol in w else set()
+    n = {"promoted": 0, "rejected": 0, "kept": 0, "unknown": 0}
+    for _, r in reviews.fillna("").iterrows():
+        mmsi = str(r.get("mmsi", "")).strip().removesuffix(".0")
+        what = REVIEW_DECISIONS.get(str(r.get("decision", "")).strip().lower())
+        i = idx.get(mmsi)
+        if what is None or i is None or d.at[i, "status"] not in ("added", "rejected"):
+            n["unknown"] += 1
+            continue
+        if what == "promote":
+            if mmsi not in on_list:
+                w.loc[len(w)] = {**{c: "" for c in w.columns}, ncol: (d.at[i, "name"] or r.get("name", "")).title(),
+                                 mcol: mmsi, fcol: d.at[i, "flag"]}
+                on_list.add(mmsi)
+                n["promoted"] += 1
+            if d.at[i, "status"] == "rejected":
+                d.at[i, "status"] = "added"
+        elif what == "reject":
+            if d.at[i, "status"] != "rejected":
+                d.at[i, "status"] = "rejected"
+                n["rejected"] += 1
+        else:
+            n["kept"] += 1
+    w.to_csv(watchlist, index=False)
+    d.to_csv(library / DISCOVERED_FILE.name, index=False)
+    return n
+
+
 def added_mmsis(library: Path = LIBRARY) -> list:
     """MMSIs the sweep added to the library, best score first."""
     d = discovered(library)
@@ -324,8 +390,8 @@ def update_library(scores: pd.DataFrame, library: Path, today: dt.date) -> dict:
                   "flag": s["flag"] or r["flag"], "gfw_type": s["gfw_type"], "last_seen": day,
                   "score": f"{float(s['score']):.3f}", "hours": f"{float(s['hours']):.1f}", "stops": str(int(s["stops"])),
                   "areas": s["areas"], "why": s["why"]})
-        if r["status"] in ("added", "known"):
-            pass                                                   # stays, whatever this week's score
+        if r["status"] in ("added", "known", "rejected"):
+            pass                                                   # stays, whatever this week's score (rejected: an analyst's call)
         elif s["mmsi"] and s["mmsi"] in in_lib:
             if s["passes"]:
                 r.update(status="known", first_seen=day)
@@ -372,7 +438,15 @@ def write_status(counts: dict, library: Path = LIBRARY) -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--months", type=int, default=12, help="how far back (default 12)")
+    ap.add_argument("--apply-reviews", metavar="CSV",
+                    help="apply the site's exported candidate reviews (promote / keep watching / not relevant) and stop")
     args = ap.parse_args(argv)
+    if args.apply_reviews:
+        watch = HERE / "library" / "watchlist_deep_sea_mining.csv"
+        n = apply_reviews(pd.read_csv(args.apply_reviews, dtype=str), LIBRARY, watch, dt.date.today())
+        print(f"{n['promoted']} promoted to the watchlist, {n['rejected']} marked not relevant, {n['kept']} kept, "
+              f"{n['unknown']} not candidates (skipped).")
+        return 0
     import gfw_fetch
     tok = gfw_fetch.token()
     today = dt.date.today()
@@ -383,7 +457,7 @@ def main(argv=None) -> int:
     events, failed = sweep(tok, start, end)
     scores = score_ships(events)
     old = discovered(LIBRARY)
-    followed = set(old.loc[old["status"].isin(["added", "known"]), "mmsi"]) if len(old) else set()
+    followed = set(old.loc[old["status"].isin(["added", "known", "rejected"]), "mmsi"]) if len(old) else set()
     scores = refine(scores, lambda m: _identity(tok, m), skip=followed, budget_s=ID_BUDGET_S)
     before = set(added_mmsis(LIBRARY))
     n = update_library(scores, LIBRARY, today)
