@@ -306,6 +306,8 @@
     D.vessels.forEach(function (v) {
       if (!vMatch(v) && v.id !== S.focus && !S.sel.has(v.id)) return;
       if (S.brief >= 0 && v.id !== S.focus && !S.sel.has(v.id)) return;
+      /* playback and earlier map times show only the selected ships (and the open one); LATEST shows every ship */
+      if ((S.playing || t < E.AS_OF) && v.id !== S.focus && !S.sel.has(v.id)) return;
       var p = posAt(v, t); if (!p) return;
       var foc = v.id === S.focus;
       var m = L.marker([p.lat, p.lon], { icon: icon(v, p, foc), zIndexOffset: foc ? 1000 : (S.sel.has(v.id) ? 500 : 0), keyboard: false });
@@ -356,7 +358,8 @@
   function play(on) {
     S.playing = on; $('playico').setAttribute('d', on ? 'M2 1h3v10H2zM7 1h3v10H7z' : 'M2 1l9 5-9 5z'); $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
     clearInterval(S.timer);
-    if (on) { if (S.t >= E.AS_OF) setTime(E.T_START); S.timer = setInterval(function () { var n = S.t + parseFloat($('tspeed').value) * DAY; if (n >= E.AS_OF) { setTime(E.AS_OF); play(false); } else setTime(n, 'quiet'); }, 110); }
+    if (on && !S.sel.size && !S.focus) { S.playing = false; $('playico').setAttribute('d', 'M2 1l9 5-9 5z'); $('play').setAttribute('aria-label', 'Play'); return toast('Tick ships in the fleet list to play their tracks'); }
+    if (on) { toast('Playing ' + S.sel.size + ' selected ship' + (S.sel.size === 1 ? '' : 's')); if (S.t >= E.AS_OF) setTime(E.T_START); S.timer = setInterval(function () { var n = S.t + parseFloat($('tspeed').value) * DAY; if (n >= E.AS_OF) { setTime(E.AS_OF); play(false); } else setTime(n, 'quiet'); }, 110); }
     else renderAIS();
   }
 
