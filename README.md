@@ -298,6 +298,15 @@ deeper than 200 m. Such detections carry a SEAMOUNT or RIDGE tag and the
 numbers in their evidence. Layers ▸ **Seafloor (GEBCO)** shades the seafloor
 (off by default; GEBCO Compilation Group, GEBCO Grid).
 
+**Hydrothermal vent fields.** Fast-spreading and back-arc vent fields (East
+Pacific Rise, Kairei, Solwara, Okinawa Trough, Rainbow, Lucky Strike) are where
+seafloor massive sulphides form, but they rarely stand out as seamounts on the
+grid. `reference_data/vent_fields.csv` lists 39 well-known high-temperature
+fields (InterRidge Vents Database v3.4, coordinates approximate, including
+China's Longqi contract site on the Southwest Indian Ridge). A detection within
+25 km of one is tagged VENT FIELD and its Resource context is 0.8 (an ISA
+contract value still stands).
+
 ## Keeping data current: aisstream.io near-shore positions
 
 Global Fishing Watch's track service can pause (it has been unavailable since
@@ -358,8 +367,8 @@ The watchlist only covers ships someone already suspected. Every Sunday
 Watch for the loitering and AIS-gap events of **every** ship inside 29 deep-sea mining
 areas (the nodule, crust, sulphide, rare-earth mud, phosphorite and placer regions of
 `reference_data/seabed_resources.csv`, plus the Cook Islands and Minamitorishima zones)
-over the last 12 months. Okinawa Trough is left out: its box covers the East China Sea
-anchorages.
+over the last 12 months. Okinawa Trough is swept in three narrow boxes along the trough over
+its hydrothermal fields (its whole box covers the East China Sea anchorages).
 
 - Fishing boats, fishing gear and net buoys (names like `IMULA ... NET`, `WANGBIAO ... 100%`),
   passenger ships, stops within 50 km of a port, and MMSIs without a country code are dropped.

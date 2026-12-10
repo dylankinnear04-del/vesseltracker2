@@ -111,3 +111,22 @@ def test_seafloor_small_islands_are_not_seamounts():
     # too small for the 5' grid, but on the coastline file: a ship waiting off them is not over a seamount
     for lat, lon in ((-25.07, -130.1), (19.29, 166.62), (24.28, 153.98), (0.92, -29.35)):   # Pitcairn, Wake, Minamitorishima, St Paul Rocks
         assert g.seafloor_at(lat, lon)["kind"] is None, (lat, lon)
+
+
+def test_vent_field_near_a_detection():
+    v = g.vent_near(-25.32, 70.10)                     # ~6 km from Kairei
+    assert v["name"] == "Kairei" and v["km"] < 10 and v["depth_m"] == 2450
+    assert g.vent_near(-30.0, 80.0) is None            # open Indian Ocean
+    assert g.vent_near(-20.05, 179.95) is None and g.vent_near(-20.05, -176.2)["name"] == "Kilo Moana"   # across 180
+
+
+def test_seafloor_at_a_vent_field_says_so_even_without_the_depth_grid(monkeypatch, tmp_path):
+    s = g.seafloor_at(27.79, 126.90)                   # Iheya North, Okinawa Trough
+    assert s["kind"] == "vent" and s["vent"] == "Iheya North" and s["vent_km"] < 1
+    monkeypatch.setattr(g, "DEPTH_FILE", tmp_path / "none.npz")
+    g._depth.cache_clear()
+    try:
+        s = g.seafloor_at(36.23, -33.90)               # Rainbow
+        assert s["kind"] == "vent" and s["vent"] == "Rainbow" and s["vent_depth_m"] == 2300
+    finally:
+        g._depth.cache_clear()

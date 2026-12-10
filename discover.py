@@ -34,10 +34,17 @@ EVENTS_URL = "https://gateway.api.globalfishingwatch.org/v3/events"
 USER_AGENT = "SurveyDetector/1.0 (non-commercial research)"
 DATASETS = {"public-global-loitering-events:latest": "loitering", "public-global-gaps-events:latest": "gap"}
 
-# Boxes over busy coastal shipping: tens of thousands of anchorage events, hours of paging, mostly noise.
-# Okinawa Trough (East China Sea): 44,000 events, 5 h, 300+ fishing / oil-and-gas ships above the bar (sweep of
-# 2026-12-03); its research ships are already followed.
-SKIP_AREAS = {"Okinawa Trough"}
+# Boxes over busy coastal shipping (tens of thousands of anchorage events, hours of paging, mostly noise) are skipped,
+# or swept in tighter boxes (SWEEP_BOXES). The whole Okinawa Trough box (East China Sea) gave 44,000 events, 5 h and
+# 300+ fishing / oil-and-gas ships above the bar (sweep of 2026-12-03).
+SKIP_AREAS: set = set()
+# Regions swept in tighter boxes instead of their whole box. Okinawa Trough: three boxes along the trough axis over its
+# hydrothermal fields (Yonaguni Knoll IV, Hatoma, Irabu, Izena / JADE, Iheya, Minami-Ensei), off the East China Sea shelf
+# anchorages and Okinawa's ports. Test sweep 2026-12-10: 656 events in a minute, 8 ships above the bar (KE XUE, HAKUREI,
+# NEW OCEAN RESEARCHER 1 / 2, SHEN HAI YI HAO ...).
+SWEEP_BOXES = {"Okinawa Trough": {"Okinawa Trough (south: Yonaguni / Hatoma)": (122.3, 24.5, 124.3, 25.3),
+                                  "Okinawa Trough (central: Irabu / Tarama)": (124.3, 24.9, 126.1, 26.2),
+                                  "Okinawa Trough (north: Izena / Iheya / Minami-Ensei)": (126.4, 26.9, 128.0, 28.7)}}
 # shallow-shelf mining (tin, diamonds, iron sands, phosphate: 0-450 m): real mining, but not deep-sea. Candidates seen
 # only in these areas are kept apart on the site ("Near-shore mining")
 SHELF_CATEGORIES = {"Marine placers", "Phosphorite"}
@@ -78,8 +85,11 @@ def areas() -> list:
     out = []
     res = pd.read_csv(REFERENCE / "seabed_resources.csv")
     for _, r in res[res["category"].isin(MINING_CATEGORIES) & ~res["name"].isin(SKIP_AREAS)].iterrows():
-        for g in box_polygons(float(r["min_lon"]), float(r["min_lat"]), float(r["max_lon"]), float(r["max_lat"])):
-            out.append({"name": str(r["name"]), "geometry": g})
+        boxes = SWEEP_BOXES.get(str(r["name"])) or {str(r["name"]): (float(r["min_lon"]), float(r["min_lat"]),
+                                                                    float(r["max_lon"]), float(r["max_lat"]))}
+        for name, box in boxes.items():
+            for g in box_polygons(*box):
+                out.append({"name": name, "geometry": g})
     nat = json.loads((REFERENCE / "national_seabed_areas.geojson").read_text())
     for f in nat.get("features", []):
         if f.get("geometry", {}).get("type") in ("Polygon", "MultiPolygon"):
@@ -117,7 +127,8 @@ def parse_events(page: dict, area: str) -> list:
             continue
         pos = e.get("position") or {}
         mmsi = str(v.get("ssvid") or "").strip()
-        rows.append({"mmsi": mmsi if mmsi.isdigit() and len(mmsi) == 9 and mmsi[0] in "234567" else "",   # MID 2xx-7xx "vessel_id": str(v.get("id") or ""),
+        rows.append({"mmsi": mmsi if mmsi.isdigit() and len(mmsi) == 9 and mmsi[0] in "234567" else "",   # MID 2xx-7xx
+                     "vessel_id": str(v.get("id") or ""),
                      "name": str(v.get("name") or "").strip(), "flag": str(v.get("flag") or ""), "gfw_type": gfw_type,
                      "kind": kind, "start": t0, "end": t1, "hours": round((t1 - t0).total_seconds() / 3600, 2),
                      "lat": _num(pos.get("lat")), "lon": _num(pos.get("lon")), "area": area})

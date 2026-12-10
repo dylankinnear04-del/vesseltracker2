@@ -162,7 +162,45 @@ SEAMOUNT_MAX_HIGHER = 0.10      # a seamount stands above its surroundings: at m
 KM_PER_DEG = 111.2
 
 
+VENT_FILE = REF / "vent_fields.csv"
+VENT_KM = 25.0      # a detection this close to a known high-temperature vent field is "at" it (coordinates approximate)
+
+
+@lru_cache(maxsize=1)
+def _vents() -> pd.DataFrame:
+    if not VENT_FILE.exists():
+        return pd.DataFrame(columns=["name", "region", "lat", "lon", "depth_m"])
+    return pd.read_csv(VENT_FILE)
+
+
+def vent_near(lat: float, lon: float, km: float = VENT_KM) -> dict | None:
+    """The nearest known hydrothermal vent field (reference_data/vent_fields.csv) within km, else None."""
+    v = _vents()
+    if not len(v):
+        return None
+    dlon = (v["lon"].to_numpy() - float(lon) + 180) % 360 - 180
+    d = np.hypot((v["lat"].to_numpy() - float(lat)) * KM_PER_DEG, dlon * KM_PER_DEG * np.cos(np.radians(float(lat))))
+    i = int(np.argmin(d))
+    if d[i] > km:
+        return None
+    r = v.iloc[i]
+    return {"name": str(r["name"]), "region": str(r["region"]), "km": round(float(d[i]), 1), "depth_m": int(r["depth_m"])}
+
+
 def seafloor_at(lat: float, lon: float) -> dict | None:
+    """Relief under a detection (_relief_at), and kind "vent" when it is within VENT_KM of a known hydrothermal vent
+    field (where seafloor massive sulphides form): that wins over seamount / ridge, and holds without the depth grid."""
+    s = _relief_at(lat, lon)
+    v = vent_near(lat, lon)
+    if v is None:
+        return s
+    out = dict(s or {"summit_m": None, "base_m": None, "rise_m": None, "crust_depth": False})
+    out.update(kind="vent", vent=v["name"], vent_region=v["region"], vent_km=v["km"], vent_depth_m=v["depth_m"],
+               crust_depth=False)
+    return out
+
+
+def _relief_at(lat: float, lon: float) -> dict | None:
     """Relief under a detection: is it on a seamount or a mid-ocean ridge?
 
     summit = shallowest cell within 25 km; base = 25th-percentile cell 25-75 km out; rise = summit - base.

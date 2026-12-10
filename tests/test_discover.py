@@ -290,9 +290,15 @@ def test_post_retries_a_dropped_connection_and_a_read_timeout(monkeypatch):
     assert discover._post("t")("http://x", {}) == {"entries": []} and len(calls) == 3
 
 
-def test_busy_shipping_box_is_not_swept():
-    names = {x["name"] for x in discover.areas()}
-    assert "Okinawa Trough" not in names and "Prime Crust Zone (west)" in names
+def test_okinawa_trough_is_swept_in_tight_boxes_along_the_trough_not_the_shelf():
+    a = {x["name"]: x["geometry"] for x in discover.areas()}
+    assert "Okinawa Trough" not in a and "Prime Crust Zone (west)" in a        # the whole 122-130E box is not swept
+    oki = {n: g for n, g in a.items() if n.startswith("Okinawa Trough (")}
+    assert len(oki) == 3
+    for g in oki.values():
+        lons = [x for x, _ in g["coordinates"][0]]
+        lats = [y for _, y in g["coordinates"][0]]
+        assert min(lons) >= 122 and max(lons) <= 128.5 and max(lats) - min(lats) <= 2.0 and max(lons) - min(lons) <= 2.1
 
 
 def test_mmsi_without_a_country_code_counts_as_no_mmsi():
@@ -413,3 +419,12 @@ def test_promoted_ship_fills_the_watchlist_columns_gfw_fetch_reads(tmp_path):
     assert row["flag"] == "CHN" and row["flag translated"] == "China" and row["GFW vessel type"] == "Seismic vessel"
     assert row["vesselId"] == "vid412000001"
     assert gfw_fetch.read_watchlist(lib / "watch.csv").set_index("mmsi").loc["412000001", "gfw_type"] == "seismic_vessel"
+
+
+def test_parsed_events_keep_the_gfw_vessel_id_and_score():
+    """parse_events -> score_ships end to end (the scoring tests build their own frames)."""
+    page = {"entries": [ev("seismic_vessel", 300, start=f"2026-0{m}-01T00:00:00.000Z", hours=30) for m in range(3, 8)]}
+    rows = discover.parse_events(page, "CCZ")
+    assert rows and all(r["vessel_id"] == "vid412000001" for r in rows)
+    sc = discover.score_ships(pd.DataFrame(rows))
+    assert len(sc) == 1 and sc.iloc[0]["vessel_id"] == "vid412000001"

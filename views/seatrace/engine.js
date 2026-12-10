@@ -10,10 +10,12 @@ var ENGINE = (function () {
   function compass(deg) { var n = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW']; return n[Math.round(((deg % 360) + 360) % 360 / 22.5) % 16]; }
   function fmtDur(h) { return h < 48 ? Math.round(h) + ' h' : (h / 24).toFixed(1) + ' d'; }
   /* Survey Detector: seamount or mid-ocean ridge under a detection in water deeper than 200 m (geo_lookup.seafloor_at) */
-  function sfOn(e) { var s = e.seafloor; return s && s.kind && e.depth !== null && e.depth !== undefined && e.depth < -200 ? s : null; }
+  /* (a known hydrothermal vent field counts without a depth: every one is deeper than 700 m) */
+  function sfOn(e) { var s = e.seafloor; if (!s || !s.kind) return null; if (s.kind === 'vent') return e.depth === null || e.depth === undefined || e.depth < -200 ? s : null; return e.depth !== null && e.depth !== undefined && e.depth < -200 ? s : null; }
   function mM(x) { return Math.round(Math.abs(x)).toLocaleString() + ' m'; }
   function seafloorText(s) {
     if (!s || !s.kind) return '';
+    if (s.kind === 'vent') return 'At the ' + s.vent + ' hydrothermal vent field (' + s.vent_region + ', ' + mM(s.vent_depth_m) + ', ' + Math.round(s.vent_km) + ' km away): seafloor massive sulphides';
     return s.kind === 'ridge' ? 'On a mid-ocean ridge: rises ' + mM(s.rise_m) + ' above the surrounding floor'
       : 'On a seamount: summit ' + mM(s.summit_m) + ', rises ' + mM(s.rise_m) + ' above the surrounding floor' + (s.crust_depth ? ' · cobalt-crust depth' : '');
   }
@@ -193,7 +195,7 @@ var ENGINE = (function () {
       else { fRes = 0.1; resD = 'No ISA area or rare-earth site within 300 km'; }
       var sf = sfOn(e);
       if (sf) {
-        var sv = sf.kind === 'ridge' ? 0.6 : sf.crust_depth ? 0.75 : 0.6;
+        var sv = sf.kind === 'vent' ? 0.8 : sf.kind === 'ridge' ? 0.6 : sf.crust_depth ? 0.75 : 0.6;
         if (!z && sv > fRes) { resD = seafloorText(sf) + (fRes > 0.1 ? ' · ' + resD : ''); fRes = sv; }
         else resD += ' · ' + seafloorText(sf);          /* an ISA contract value stands */
       }
@@ -263,7 +265,7 @@ var ENGINE = (function () {
     else if (e.mntKm < 300) parts.push(Math.round(e.mntKm) + ' km from Minamitorishima (rare-earth mud)');
     if (e.cable) parts.push('on the ' + e.cable.name + ' cable (' + f1(e.cable.km) + ' km)');
     var sfE = sfOn(e);
-    if (sfE) parts.push(sfE.kind === 'ridge' ? 'on a mid-ocean ridge' : 'on a seamount (summit ' + mM(sfE.summit_m) + ', rises ' + mM(sfE.rise_m) + ')');
+    if (sfE) parts.push(sfE.kind === 'vent' ? 'at the ' + sfE.vent + ' hydrothermal vent field' : sfE.kind === 'ridge' ? 'on a mid-ocean ridge' : 'on a seamount (summit ' + mM(sfE.summit_m) + ', rises ' + mM(sfE.rise_m) + ')');
     if (e.eez && e.eez.sov.indexOf(v.country) < 0) parts.push('inside ' + e.eez.name);
     else if (e.eez && e.eez.type !== '200NM') parts.push('inside ' + e.eez.name);
     else if (!e.eez) parts.push('high seas, outside all EEZs');
