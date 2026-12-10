@@ -328,8 +328,15 @@ def apply_reviews(reviews: pd.DataFrame, library: Path, watchlist: Path, today: 
             continue
         if what == "promote":
             if mmsi not in on_list:
-                w.loc[len(w)] = {**{c: "" for c in w.columns}, ncol: (d.at[i, "name"] or r.get("name", "")).title(),
-                                 mcol: mmsi, fcol: d.at[i, "flag"]}
+                from gfw_fetch import flag_name
+                gtype = d.at[i, "gfw_type"]
+                label = "Seismic vessel" if gtype == "seismic_vessel" else "Other"
+                extra = {"flag translated": flag_name(d.at[i, "flag"], mmsi), "gfw vessel type": label,
+                         "gfw gear type": label, "vesselid": d.at[i, "vessel_id"],
+                         "dataset": "public-global-vessel-identity:latest" if d.at[i, "vessel_id"] else ""}
+                row = {c: extra.get(c.strip().lower(), "") for c in w.columns}
+                row.update({ncol: (d.at[i, "name"] or r.get("name", "")).title(), mcol: mmsi, fcol: d.at[i, "flag"]})
+                w.loc[len(w)] = row
                 on_list.add(mmsi)
                 n["promoted"] += 1
             if d.at[i, "status"] == "rejected":

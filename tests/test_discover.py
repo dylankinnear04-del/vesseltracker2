@@ -401,3 +401,15 @@ def test_apply_reviews_missing_file_explains_instead_of_crashing(tmp_path, capsy
     rc = discover.main(["--apply-reviews", str(tmp_path / "candidate_reviews.csv")])
     out = capsys.readouterr().out
     assert rc == 1 and "No reviews file" in out and "Export candidate reviews" in out
+
+
+def test_promoted_ship_fills_the_watchlist_columns_gfw_fetch_reads(tmp_path):
+    import gfw_fetch
+    lib = _lib_with_candidates(tmp_path)
+    cols = ["name", "MMSI", "flag", "flag translated", "GFW vessel type", "GFW gear type", "vesselId", "dataset"]
+    pd.DataFrame([["Watch Ship", "563000003", "SGP", "Singapore", "Other", "Other", "x", "d"]], columns=cols).to_csv(lib / "watch.csv", index=False)
+    discover.apply_reviews(pd.DataFrame({"mmsi": ["412000001"], "decision": ["promote"]}), lib, lib / "watch.csv", D(2026, 12, 10))
+    row = pd.read_csv(lib / "watch.csv", dtype=str).fillna("").set_index("MMSI").loc["412000001"]
+    assert row["flag"] == "CHN" and row["flag translated"] == "China" and row["GFW vessel type"] == "Seismic vessel"
+    assert row["vesselId"] == "vid412000001"
+    assert gfw_fetch.read_watchlist(lib / "watch.csv").set_index("mmsi").loc["412000001", "gfw_type"] == "seismic_vessel"
