@@ -714,14 +714,17 @@ def write_prebuilt(group: str, window: str) -> Path:
     return path
 
 
-def _read_prebuilt(group: str, window: str, stamp: str, isa_up: bool) -> dict | None:
-    """The saved file's contents if it is current, else None. Built while ISA was down: current only while it still is."""
+def _read_prebuilt(group: str, window: str, stamp: str, isa_up: bool, stale_ok: bool = False) -> dict | None:
+    """The saved file's contents if it is current, else None. Built while ISA was down: current only while it still is.
+    stale_ok: also when the code or data changed since it was built (meta["stale"] is then True)."""
     try:
         meta = json.loads(gzip.decompress(prebuilt_path(group, window).read_bytes()))
     except (FileNotFoundError, OSError, ValueError):
         return None
-    if meta.get("stamp") != stamp or (isa_up and not meta.get("isa")):
+    current = meta.get("stamp") == stamp and not (isa_up and not meta.get("isa"))
+    if not current and not stale_ok:
         return None
+    meta["stale"] = not current
     return meta
 
 
@@ -730,7 +733,9 @@ def _prebuilt_payload(group: str, window: str, stamp: str, isa_key: str, file_ke
     """(json, banner, subtitle) from the saved file with today's ISA areas; None: no ships; False: no usable file."""
     from webapp import seatrace_export as sx
     zones = isa_zones()
-    meta = _read_prebuilt(group, window, stamp, zones is not None)
+    # out of date after a push until GitHub's build commits the new file (~40 min): still served, because rebuilding
+    # every group live is too slow and too big for Streamlit Cloud (the site stalled on 2026-12-10)
+    meta = _read_prebuilt(group, window, stamp, zones is not None, stale_ok=True)
     if meta is None:
         return False
     blob = meta["blob"]

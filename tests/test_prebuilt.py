@@ -48,12 +48,24 @@ def test_site_reads_prebuilt_without_running_detector(prebuilt, monkeypatch):
     assert "ISA contract areas (live)" in banner
 
 
-def test_stale_file_is_ignored(prebuilt, monkeypatch):
+def test_stale_file_is_served_until_the_build_replaces_it(prebuilt, monkeypatch):
+    """After a code push the saved file is out of date until GitHub's build commits a new one (~40 min). The site keeps
+    serving it meanwhile instead of rebuilding every group live (too slow and too big for Streamlit Cloud)."""
     data.write_prebuilt("mining", "6m")
     monkeypatch.setattr(data, "inputs_stamp", lambda: "something-else")
+    monkeypatch.setattr(data, "_console_blob", no_run)
+    assert json.loads(data.public_payload("mining", "6m")[0])["events"][0]["id"] == "SURVEY-X-20260501"
+    fresh = lambda g, w: {**fake_blob(g, w), "events": [{"id": "SURVEY-NEW"}]}   # noqa: E731
+    monkeypatch.setattr(data, "_console_blob", fresh)
+    data.write_prebuilt("mining", "6m")                                    # the build lands with the new stamp
+    monkeypatch.setattr(data, "_console_blob", no_run)
+    assert json.loads(data.public_payload("mining", "6m")[0])["events"][0]["id"] == "SURVEY-NEW"
+
+
+def test_group_without_a_file_is_built_live(prebuilt, monkeypatch):
     calls = []
     monkeypatch.setattr(data, "_console_blob", lambda g, w: calls.append(1) or fake_blob(g, w))
-    assert data.public_payload("mining", "6m") is not None and calls == [1]
+    assert data.public_payload("nearshore", "6m") is not None and calls == [1]
 
 
 def test_built_without_isa_rebuilt_live_once_isa_is_back(prebuilt, monkeypatch):
