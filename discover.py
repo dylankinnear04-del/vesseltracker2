@@ -442,8 +442,14 @@ def main(argv=None) -> int:
                     help="apply the site's exported candidate reviews (promote / keep watching / not relevant) and stop")
     args = ap.parse_args(argv)
     if args.apply_reviews:
+        src = Path(args.apply_reviews).expanduser()
+        if not src.exists():
+            print(f"No reviews file at {src}.\nOn the site, open a ship in Candidate vessels, mark it (Promote to watchlist, "
+                  "Keep watching or Not relevant), then click 'Export candidate reviews' and run this again with the "
+                  "file your browser saved (usually ~/Downloads/candidate_reviews.csv).")
+            return 1
         watch = HERE / "library" / "watchlist_deep_sea_mining.csv"
-        n = apply_reviews(pd.read_csv(args.apply_reviews, dtype=str), LIBRARY, watch, dt.date.today())
+        n = apply_reviews(pd.read_csv(src, dtype=str), LIBRARY, watch, dt.date.today())
         print(f"{n['promoted']} promoted to the watchlist, {n['rejected']} marked not relevant, {n['kept']} kept, "
               f"{n['unknown']} not candidates (skipped).")
         return 0

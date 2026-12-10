@@ -395,3 +395,9 @@ def test_a_rejected_ship_stays_rejected_when_the_sweep_sees_it_again(tmp_path):
                            D(2026, 12, 10))
     discover.update_library(scores(("525000003", True, 0.95)), lib, D(2026, 12, 13))
     assert discover.discovered(lib).set_index("mmsi").loc["525000003", "status"] == "rejected"
+
+
+def test_apply_reviews_missing_file_explains_instead_of_crashing(tmp_path, capsys):
+    rc = discover.main(["--apply-reviews", str(tmp_path / "candidate_reviews.csv")])
+    out = capsys.readouterr().out
+    assert rc == 1 and "No reviews file" in out and "Export candidate reviews" in out
