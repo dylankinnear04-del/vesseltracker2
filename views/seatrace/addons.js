@@ -115,7 +115,8 @@
      only requested once a zoom ends (fewer requests at once). */
   var CLEAR_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
   var gSeafloor = L.tileLayer.wms('https://wms.gebco.net/mapserv', { layers: 'GEBCO_LATEST', format: 'image/png', pane: 'seafloor', opacity: 0.85,
-    attribution: 'GEBCO Compilation Group, GEBCO Grid', errorTileUrl: CLEAR_PX, updateWhenZooming: false, keepBuffer: 3 });
+    attribution: 'GEBCO Compilation Group, GEBCO Grid', errorTileUrl: CLEAR_PX, updateWhenZooming: false, keepBuffer: 3,
+    detectRetina: true });     /* high-density screens: 512 px images for 256 px tiles (they looked pixelated stretched 2x) */
   gSeafloor.on('tileerror', function (e) {
     var t = e.tile, n = (t._stxTry || 0) + 1;
     if (n > 5) return;
