@@ -109,7 +109,22 @@
   var gRoutes = L.layerGroup(), gPred = L.layerGroup(), gRegions = L.layerGroup();
   /* Seafloor shading from GEBCO's public WMS, under the land; Leaflet repeats tiles round the globe by itself */
   map.createPane('seafloor').style.zIndex = 200; map.getPane('seafloor').style.pointerEvents = 'none';
-  var gSeafloor = L.tileLayer.wms('https://wms.gebco.net/mapserv', { layers: 'GEBCO_LATEST', format: 'image/png', pane: 'seafloor', opacity: 0.85, attribution: 'GEBCO Compilation Group, GEBCO Grid' });
+  /* GEBCO's server fails some requests when many arrive at once (zooming), and the browser then keeps replaying that
+     failure for the same address, so a tile stayed black until a page reload. Failed tiles are retried with a fresh
+     address (up to 5 times, waiting longer each time), shown clear meanwhile instead of a broken image, and tiles are
+     only requested once a zoom ends (fewer requests at once). */
+  var CLEAR_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  var gSeafloor = L.tileLayer.wms('https://wms.gebco.net/mapserv', { layers: 'GEBCO_LATEST', format: 'image/png', pane: 'seafloor', opacity: 0.85,
+    attribution: 'GEBCO Compilation Group, GEBCO Grid', errorTileUrl: CLEAR_PX, updateWhenZooming: false, keepBuffer: 3 });
+  gSeafloor.on('tileerror', function (e) {
+    var t = e.tile, n = (t._stxTry || 0) + 1;
+    if (n > 5) return;
+    t._stxTry = n;
+    setTimeout(function () {
+      if (!gSeafloor._map || !t.parentNode) return;                 /* panned or zoomed away: Leaflet dropped the tile */
+      t.src = gSeafloor.getTileUrl(e.coords) + '&stx_retry=' + n + '-' + Date.now();
+    }, 400 * n * n);
+  });
   var EXTRA_LAYERS = [['routes', 'Port routes (selected survey)', 'dash:#5cc8ff'], ['pred', 'Predicted next lines', 'dash:#ff7ec3'],
                       ['regions', 'Seabed resource regions', 'linear-gradient(90deg,#1e88e5,#d81b60)'],
                       ['vents', 'Hydrothermal vent fields', 'dot:#ffb347'],
