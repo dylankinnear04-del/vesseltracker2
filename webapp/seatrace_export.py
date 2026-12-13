@@ -763,12 +763,14 @@ def survey_detector_extras(blob: dict, res: dict, lib: pd.DataFrame, vid: dict, 
     regions = [{"name": r["name"], "category": r["category"], "commodities": r["commodities"], "depth": r["depth"],
                 "box": [float(r["min_lat"]), float(r["min_lon"]), float(r["max_lat"]), float(r["max_lon"])],
                 "color": resource_context.CATEGORY_COLORS.get(r["category"], "#a1b5c3")} for _, r in regs.iterrows()] if len(regs) else []
+    vents = [{"name": str(r["name"]), "region": str(r["region"]), "lat": float(r["lat"]), "lon": float(r["lon"]),
+              "depth": int(r["depth_m"]), "setting": str(r.get("setting", ""))} for _, r in geo_lookup._vents().iterrows()]
     tracked = {str(v["mmsi"]) for v in blob["vessels"]}
     no_data = lib[(~lib["has_data"]) & ~lib["ship_type"].str.lower().str.startswith("demo")] if len(lib) else lib
     watch = [{"name": r["name"], "country": r["flag"], "mmsi": r["mmsi"], "type": r["ship_type"], "mining": bool(r.get("watchlist", r["mining"]))}
              for _, r in no_data.iterrows() if str(r["mmsi"]) not in tracked]
     v = view or {}
-    return {"ports": ports, "routes": routes, "target": target, "pred": pred, "regions": regions, "watchNoData": watch,
+    return {"ports": ports, "routes": routes, "target": target, "pred": pred, "regions": regions, "vents": vents, "watchNoData": watch,
             "view": {"group": v.get("group", "mining"), "time": v.get("time", "6m"),
                      "groups": data.GROUPS, "windows": {k: lab for k, (lab, _) in data.WINDOWS.items()}},
             "analysisVessel": {vid_: str(vs) for (ds, vs), vid_ in vid.items()}}

@@ -112,10 +112,21 @@
   var gSeafloor = L.tileLayer.wms('https://wms.gebco.net/mapserv', { layers: 'GEBCO_LATEST', format: 'image/png', pane: 'seafloor', opacity: 0.85, attribution: 'GEBCO Compilation Group, GEBCO Grid' });
   var EXTRA_LAYERS = [['routes', 'Port routes (selected survey)', 'dash:#5cc8ff'], ['pred', 'Predicted next lines', 'dash:#ff7ec3'],
                       ['regions', 'Seabed resource regions', 'linear-gradient(90deg,#1e88e5,#d81b60)'],
+                      ['vents', 'Hydrothermal vent fields', 'dot:#ffb347'],
                       ['seafloor', 'Seafloor (GEBCO)', 'linear-gradient(90deg,#0b2a4a,#3a7bb8,#a8d1e8)'],
                       ['cables', 'Submarine cables', 'line:#2ec4d6'], ['cablewatch', 'Cable watch (flagged ships)', 'dot:#ff5d5d']];
   /* Submarine cables (TeleGeography; schematic routes) and cable-watch episodes */
-  var gCables = L.layerGroup(), gCableWatch = L.layerGroup();
+  var gCables = L.layerGroup(), gCableWatch = L.layerGroup(), gVents = L.layerGroup();
+  /* Hydrothermal vent fields (InterRidge, approximate): where seafloor massive sulphides form; a detection within
+     25 km of one is tagged VENT FIELD (geo_lookup.vent_near) */
+  (X.vents || []).forEach(function (f) {
+    var tip = '<b>' + esc(f.name) + '</b> · hydrothermal vent field<br>' + esc(f.region) + ' · ' + f.depth.toLocaleString() + ' m' + (f.setting ? ' · ' + esc(f.setting) : '') +
+      '<br><span style="color:#a1b5c3">Seafloor massive sulphides (Cu, Zn, Au, Ag). Approximate position (InterRidge).</span>';
+    OFFS.forEach(function (o) {
+      gVents.addLayer(L.circle([f.lat, f.lon + o], { radius: 25000, color: '#ffb347', weight: 1, opacity: 0.55, dashArray: '3 4', fillColor: '#ffb347', fillOpacity: 0.06, interactive: false }));
+      gVents.addLayer(L.circleMarker([f.lat, f.lon + o], { radius: 4.5, color: '#ffb347', weight: 1.5, fillColor: '#ffb347', fillOpacity: 0.85 }).bindTooltip(tip));
+    });
+  });
   (X.cables || []).forEach(function (c) {
     var tip = '<b>' + esc(c.name) + '</b>' + (c.planned ? ' · planned' : '') + (c.rfs ? ' · in service ' + esc(c.rfs) : '') +
       (c.owners ? '<br><span style="color:#a1b5c3">Owners: ' + esc(c.owners) + '</span>' : '') + (c.landings ? '<br><span style="color:#a1b5c3">Lands at: ' + esc(c.landings) + '</span>' : '');
@@ -146,7 +157,7 @@
   (function layers() {
     var at = A.LAYERS.findIndex(function (l) { return l[0] === 'grat'; });
     A.LAYERS.splice.apply(A.LAYERS, [at < 0 ? A.LAYERS.length : at, 0].concat(EXTRA_LAYERS));
-    S.layers.routes = true; S.layers.pred = true; S.layers.regions = false; S.layers.seafloor = false; S.layers.cables = false; S.layers.cablewatch = true; drawCableWatch();
+    S.layers.routes = true; S.layers.pred = true; S.layers.regions = false; S.layers.vents = false; S.layers.seafloor = false; S.layers.cables = false; S.layers.cablewatch = true; drawCableWatch();
     A.renderLayers();
     (X.pred || []).forEach(function (p) {
       OFFS.forEach(function (o) {
@@ -175,14 +186,14 @@
     });
   }
   function applyLayers() {
-    [[gRoutes, 'routes'], [gPred, 'pred'], [gRegions, 'regions'], [gSeafloor, 'seafloor'], [gCables, 'cables'], [gCableWatch, 'cablewatch']].forEach(function (x) {
+    [[gRoutes, 'routes'], [gPred, 'pred'], [gRegions, 'regions'], [gVents, 'vents'], [gSeafloor, 'seafloor'], [gCables, 'cables'], [gCableWatch, 'cablewatch']].forEach(function (x) {
       if (S.layers[x[1]]) { if (!map.hasLayer(x[0])) x[0].addTo(map); } else map.removeLayer(x[0]);
     });
   }
   document.addEventListener('click', function (e) {
     var t = e.target; if (!t || !t.getAttribute) return;
     var k = t.getAttribute('data-layer');
-    if (k === 'routes' || k === 'pred' || k === 'regions' || k === 'seafloor' || k === 'cables' || k === 'cablewatch') setTimeout(applyLayers, 0);
+    if (k === 'routes' || k === 'pred' || k === 'regions' || k === 'vents' || k === 'seafloor' || k === 'cables' || k === 'cablewatch') setTimeout(applyLayers, 0);
   });
 
   /* ---------- assessment pane: likely target, ports, copy link ---------- */

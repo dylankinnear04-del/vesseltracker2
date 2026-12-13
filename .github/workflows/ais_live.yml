@@ -3,9 +3,11 @@
 #
 # Recording, almost without a break: each session listens 5 h 40 min (GitHub stops a job at 6 h) and saves its
 #   positions as its own file in ais_buffer/ (outside library/, so the website keeps using its prebuilt data in
-#   between). A run is scheduled every hour but only one records at a time and only the newest waiting one is
-#   kept (the concurrency queue), so the next session starts as soon as one ends, even when GitHub skips some
-#   scheduled runs. Skipped and replaced runs show as "cancelled" in the Actions tab: that is expected.
+#   between). Each session that recorded for over an hour starts the next one itself when it ends (GitHub starts
+#   scheduled runs hours late here: in Nov-Dec 2026 the hourly schedule fired only every 7-10 h). The hourly
+#   schedule stays as a restart if the chain breaks; only one records at a time and only the newest waiting run
+#   is kept (the concurrency queue). Replaced runs show as "cancelled" in the Actions tab: that is expected.
+#   A short session (no key, the feed down or shut) does not chain, so a broken feed never loops.
 # Once a day (03:47 UTC): refresh GFW's events (loitering, port visits; GFW_TOKEN), merge the buffer into
 #   library/tracks after each ship's newest GFW position, add the GFW events as stand-in positions, rebuild the
 #   console data (prebuilt/) and commit. When GFW track data for those hours arrives, it replaces both.
@@ -29,6 +31,7 @@ on:
 
 permissions:
   contents: write
+  actions: write             # a recording session starts the next one (workflow_dispatch)
 
 concurrency:
   # merging changes the library and prebuilt/: same queue as the weekly GFW job and the console-data build.
@@ -58,7 +61,9 @@ jobs:
         if: env.MERGE != 'true'
         env:
           AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
-        run: python ais_live.py --seconds 20400
+        run: |
+          echo "REC_T0=$(date +%s)" >> "$GITHUB_ENV"
+          python ais_live.py --seconds 20400
 
       - name: Install (merge and build)
         if: env.MERGE == 'true'
@@ -104,3 +109,16 @@ jobs:
           git commit -m "$msg" -m "Near-shore AIS from aisstream.io; GFW events (CC BY-NC 4.0)."
           for i in 1 2 3; do git pull --rebase && git push && exit 0; sleep 10; done
           exit 1
+
+      - name: Start the next recording session
+        # only after a real session (over an hour): no key or a dead feed ends in seconds and must not loop
+        if: always() && env.MERGE != 'true' && env.REC_T0 != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          took=$(( $(date +%s) - REC_T0 ))
+          if [ "$took" -lt 3600 ]; then
+            echo "Recorded only ${took}s: not starting another session."
+            exit 0
+          fi
+          gh workflow run ais_live.yml --ref main -R "$GITHUB_REPOSITORY"

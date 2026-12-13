@@ -179,6 +179,8 @@ def test_extras_target_for_every_event(blob):
 def test_extras_regions_watch_view(blob):
     x = blob["extras"]
     assert x["regions"] and len(x["regions"][0]["box"]) == 4
+    vents = {v["name"]: v for v in x["vents"]}
+    assert len(vents) >= 30 and vents["Kairei"]["region"] == "Central Indian Ridge" and vents["Kairei"]["depth"] == 2450
     assert isinstance(x["pred"], list) and isinstance(x["watchNoData"], list)
     assert all({"name", "country"} <= set(w) for w in x["watchNoData"])
     assert x["view"]["groups"] and x["view"]["windows"]

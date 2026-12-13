@@ -12,11 +12,15 @@ name: Weekly ship discovery
 
 on:
   schedule:
-    - cron: "0 5 * * 0"     # Sundays 05:00 UTC
-  workflow_dispatch:
+    # GitHub starts scheduled runs late on this repository (11-13 h in Nov-Dec 2026) and can drop them under load;
+    # off the hour, plus a backup in the afternoon that does nothing when the morning run already swept today
+    - cron: "23 4 * * 0"     # Sundays 04:23 UTC
+    - cron: "41 15 * * 0"    # backup
+  workflow_dispatch:         # by hand: always sweeps
 
 permissions:
   contents: write
+  issues: write              # the weekly summary issue (GitHub emails it)
 
 jobs:
   sweep:
@@ -25,23 +29,42 @@ jobs:
     concurrency:
       group: discover-sweep
       cancel-in-progress: false
+    outputs:
+      ran: ${{ steps.check.outputs.skip != 'true' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main              # the newest main when the job starts (a queued backup sees the morning's sweep)
+
+      - name: Already swept today?
+        id: check
+        if: github.event_name == 'schedule'
+        run: |
+          last=$(python3 -c "import json; print((json.load(open('library/gfw_status.json')).get('discovery') or {}).get('date', ''))" 2>/dev/null || true)
+          today=$(date -u +%Y-%m-%d); yesterday=$(date -u -d yesterday +%Y-%m-%d)
+          if [ "$last" = "$today" ] || [ "$last" = "$yesterday" ]; then
+            echo "Swept on $last already: nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-python@v5
+        if: steps.check.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - name: Install
+        if: steps.check.outputs.skip != 'true'
         run: pip install -r requirements.txt
 
       - name: Discover new ships (area sweep of the mining areas)
+        if: steps.check.outputs.skip != 'true'
         env:
           GFW_TOKEN: ${{ secrets.GFW_TOKEN }}
         run: python discover.py
 
       - name: Commit
+        if: steps.check.outputs.skip != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
@@ -57,6 +80,7 @@ jobs:
 
   console:
     needs: sweep
+    if: needs.sweep.outputs.ran == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     concurrency:
@@ -90,3 +114,35 @@ jobs:
           git commit -m "Console data after ship discovery"
           git pull --rebase origin main
           git push
+
+  summary:
+    # the briefing's "This week" step as a GitHub issue: GitHub emails new issues to the repository's owner
+    needs: console
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -r requirements.txt
+
+      - name: Open the weekly summary issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/weekly_report.py > report.json
+          title=$(python3 -c "import json; print(json.load(open('report.json'))['title'])")
+          python3 -c "import json; print(json.load(open('report.json'))['body'])" > body.md
+          if [ ! -s body.md ] || [ "$(tr -d '[:space:]' < body.md)" = "" ]; then
+            echo "Nothing happened this week: no issue."
+            exit 0
+          fi
+          gh label create weekly-summary --color 5cc8ff --description "Weekly ship discovery summary" 2>/dev/null || true
+          gh issue create --title "$title" --body-file body.md --label weekly-summary
