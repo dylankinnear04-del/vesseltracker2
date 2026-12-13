@@ -450,7 +450,7 @@
     html += '<div class="sec"><h4>Port history · ' + v.calls.length + ' observed calls (WPI, 12 km)</h4><div class="list">' + v.calls.slice().reverse().slice(0, 40).map(function (c) { return '<div class="li"><span>' + esc(E.PORT[c.port].name) + ' <span class="muted">' + E.PORT[c.port].cc + '</span></span><span class="s">' + (c.arrObserved ? fDs(c.t0) : 'before ' + fDs(c.t0)) + ' → ' + (c.open ? 'present' : fDs(c.t1)) + ' · ' + dur(c.dwellH) + '</span></div>'; }).join('') + '</div></div>';
     el.innerHTML = html; renderAIS(); drawShipTL(v);
   }
-  function tc(s) { return String(s || '').toLowerCase().replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); }).replace(/\b(Jsc|Uk|Usa|Ifremer|Jamstec|Kiost|Fio|Tio|Ev|Md|Ii)\b/gi, function (m) { return m.toUpperCase(); }).replace(/\bGovt\b/g, 'Govt.').replace(/^Chinacoastguard(\d+)/, 'China Coast Guard $1'); }
+  function tc(s) { return String(s || '').toLowerCase().replace(/\b([a-z])/g, function (m) { return m.toUpperCase(); }).replace(/\b(Jsc|Uk|Usa|Ifremer|Jamstec|Kiost|Fio|Tio|Ev|Md|Ii)\b/gi, function (m) { return m.toUpperCase(); }).replace(/\bGovt\b/g, 'Govt.').replace(/^Chinacoastguard ?(\d+)/, 'China Coast Guard $1'); }
   function gfwSec(v) {
     var G = v.gfw;
     if (!G.ids.length) return '<div class="sec"><h4>Global Fishing Watch</h4><p class="muted" style="margin:0">No GFW identity passed the track check for this ship.</p></div>';
@@ -738,14 +738,15 @@
   /* Survey Detector: "This week" briefing step: the 7 days to the data date. New and still-running detections (P1/P2
      first, with where they are), candidate vessels the last sweep added, and how many ships were active. null when
      nothing happened. */
+  function eezPhrase(e) { var m = /^Overlapping claim [^:]*: (.*)$/.exec(e.eez.name); return m ? 'area claimed by ' + m[1].split(' / ').join(' and ') : e.eez.name.replace(' Exclusive Economic Zone', ' EEZ'); }
   function wherePhrase(e) {
     var sf = E.seafloorOn && E.seafloorOn(e);
     if (e.zone) return 'inside the ' + esc(e.zone.contractor) + ' ISA contract area';
     if (sf && sf.kind === 'vent') return 'at the ' + esc(sf.vent) + ' vent field (' + esc(sf.vent_region) + ')';
     if (e.mntKm < 300) return Math.round(e.mntKm) + ' km from Minamitorishima';
-    if (e.eez && V[e.vessel] && e.eez.sov.indexOf(V[e.vessel].country) < 0) return 'inside the ' + esc(e.eez.name.replace(' Exclusive Economic Zone', ' EEZ'));
+    if (e.eez && V[e.vessel] && e.eez.sov.indexOf(V[e.vessel].country) < 0) return 'inside the ' + esc(eezPhrase(e));
     if (sf) return sf.kind === 'ridge' ? 'on a mid-ocean ridge' : 'on a seamount';
-    return e.eez ? 'in the ' + esc(e.eez.name.replace(' Exclusive Economic Zone', ' EEZ')) : 'on the high seas';
+    return e.eez ? 'in the ' + esc(eezPhrase(e)) : 'on the high seas';
   }
   /* added by the latest sweep (a ship's first_seen is the sweep that added it); without a sweep date, since `since` */
   function lastSweepNew(x, since) { if (!x || x.status !== 'discovered') return false; if (DISCS.sweepDate) return x.firstSeen === DISCS.sweepDate; var t = discDay(x); return t !== null && t >= since; }

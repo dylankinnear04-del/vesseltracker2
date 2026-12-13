@@ -24,9 +24,9 @@ const V = D.byId;
 
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fD = (t) => { const d = new Date(t); return String(d.getUTCDate()).padStart(2, '0') + ' ' + MON[d.getUTCMonth()]; };
-const tc = (s) => String(s || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/^Chinacoastguard(\d+)/, 'China Coast Guard $1');
+const tc = (s) => String(s || '').toLowerCase().replace(/\b([a-z])/g, (m) => m.toUpperCase()).replace(/^Chinacoastguard ?(\d+)/, 'China Coast Guard $1');
 const pl = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
-const eezName = (e) => e.eez.name.replace(' Exclusive Economic Zone', ' EEZ');
+const eezName = (e) => { const m = /^Overlapping claim [^:]*: (.*)$/.exec(e.eez.name); return m ? 'area claimed by ' + m[1].split(' / ').join(' and ') : e.eez.name.replace(' Exclusive Economic Zone', ' EEZ'); };
 
 function where(e) {          /* same order as the briefing (ui.js wherePhrase) */
   const sf = E.seafloorOn(e), v = V[e.vessel];
