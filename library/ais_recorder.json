@@ -1,7 +1,7 @@
 {
- "ok": false,
- "error": "aisstream closed every connection at once without sending data: check the AISSTREAM_API_KEY secret",
- "last_attempt": "2026-12-13",
- "last_positions": 0,
- "last_ships": 0
+ "ok": true,
+ "error": null,
+ "last_attempt": "2026-12-14",
+ "last_positions": 357,
+ "last_ships": 17
 }
