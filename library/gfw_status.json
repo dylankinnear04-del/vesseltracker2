@@ -8,13 +8,13 @@
  "discovery": {
   "added": 1,
   "areas": 32,
-  "candidates": 6104,
-  "date": "2026-12-13",
-  "events": 26274,
+  "candidates": 6108,
+  "date": "2026-12-20",
+  "events": 26335,
   "failed": [],
   "known": 21,
-  "new": 32,
-  "passed": 5974
+  "new": 103,
+  "passed": 5977
  },
  "mining": {
   "down_since": "2026-11-10",
